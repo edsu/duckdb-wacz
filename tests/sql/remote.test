@@ -1,0 +1,25 @@
+# Remote reads over HTTP use range requests and never fetch WARC data.
+
+require http
+
+reset http-log
+
+query
+SELECT count(*) FROM wacz_captures('${HTTP}/example.wacz');
+----
+8
+
+# example.wacz is ~305 KB, nearly all of it one WARC. Reading the index costs
+# the ZIP tail (64 KiB), the central directory, the manifest, and the index.
+query
+SELECT count(*) <= 8, sum(bytes) < 80000 FROM read_json_auto('${HTTP_LOG}');
+----
+true	true
+
+query
+SELECT list, url FROM wacz_pages('${HTTP}/handmade.wacz') ORDER BY ALL;
+----
+extraPages	https://other.org/?q=1
+pages	https://example.com/
+pages	https://example.com/a
+pages	https://example.com/never-captured

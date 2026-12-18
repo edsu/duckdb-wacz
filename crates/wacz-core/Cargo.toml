@@ -1,0 +1,10 @@
+[package]
+name = "wacz-core"
+version = "0.1.0"
+edition = "2024"
+description = "Read WACZ files through a range-reading abstraction"
+license = "MIT"
+
+[dependencies]
+flate2 = "1"
+serde_json = "1"

@@ -1,0 +1,15 @@
+# wacz_pages: page lists, skipping the format header line
+
+query
+SELECT list, id, url, ts, seed, depth FROM wacz_pages('${DATA}/handmade.wacz') ORDER BY list, id;
+----
+extraPages	x1	https://other.org/?q=1	2024-01-01 12:00:10	NULL	2
+pages	p1	https://example.com/	2024-01-01 12:00:00	true	0
+pages	p2	https://example.com/a	2024-01-01 12:00:05.25	false	1
+pages	p3	https://example.com/never-captured	2024-01-01 12:00:09	NULL	1
+
+# py-wacz output: deflated pages.jsonl with a header line.
+query
+SELECT count(*), count(title) FROM wacz_pages('${DATA}/example.wacz');
+----
+2	2

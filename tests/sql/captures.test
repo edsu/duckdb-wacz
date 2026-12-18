@@ -1,0 +1,49 @@
+# wacz_captures: one row per CDXJ line, from the index only
+
+query
+SELECT count(*), count(DISTINCT url), min(ts), max(ts) FROM wacz_captures('${DATA}/example.wacz');
+----
+8	7	2024-01-01 12:00:00	2024-01-02 12:00:00
+
+query
+SELECT url, status, mime, record_type FROM wacz_captures('${DATA}/example.wacz') ORDER BY surt, ts;
+----
+https://example.com/	200	text/html	response
+https://example.com/	200	warc/revisit	revisit
+https://example.com/a	200	text/html	response
+https://example.com/big.bin	200	application/octet-stream	response
+https://example.com/missing	404	text/html	response
+https://example.com/old	301	text/html	response
+https://example.com/style.css	200	text/css	response
+https://other.org/?q=1	200	application/json	response
+
+# read_wacz is an alias.
+query
+SELECT count(*) FROM read_wacz('${DATA}/example.wacz');
+----
+8
+
+# A ZipNum .cdx.gz (py-wacz) and a plain .cdxj (handmade) give identical rows.
+query
+SELECT count(*) FROM (
+  (SELECT * EXCLUDE (wacz) FROM wacz_captures('${DATA}/example.wacz')
+   EXCEPT ALL
+   SELECT * EXCLUDE (wacz) FROM wacz_captures('${DATA}/handmade.wacz'))
+  UNION ALL
+  (SELECT * EXCLUDE (wacz) FROM wacz_captures('${DATA}/handmade.wacz')
+   EXCEPT ALL
+   SELECT * EXCLUDE (wacz) FROM wacz_captures('${DATA}/example.wacz'))
+);
+----
+0
+
+# Projection: selecting one column, or none, still yields every row.
+query
+SELECT count(host), count(*) FROM wacz_captures('${DATA}/example.wacz');
+----
+8	8
+
+query
+SELECT typeof(ts), typeof(status), typeof(warc_offset) FROM wacz_captures('${DATA}/example.wacz') LIMIT 1;
+----
+TIMESTAMP	INTEGER	BIGINT

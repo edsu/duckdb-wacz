@@ -1,0 +1,12 @@
+# Servers that ignore Range headers. httpfs falls back to downloading the
+# whole file by default; with the fallback off, the query fails clearly.
+
+require http-no-ranges
+
+statement ok
+SET auto_fallback_to_full_download = false;
+
+statement error
+SELECT count(*) FROM wacz_captures('${HTTP}/example.wacz');
+----
+server may not support range requests

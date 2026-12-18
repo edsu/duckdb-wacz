@@ -1,0 +1,18 @@
+# wacz_files: ZIP members joined to datapackage.json
+
+query
+SELECT path, method, size = compressed_size AS same_size, hash IS NOT NULL AS in_manifest
+FROM wacz_files('${DATA}/example.wacz') ORDER BY path;
+----
+archive/example.warc.gz	stored	true	true
+datapackage-digest.json	deflate	false	false
+datapackage.json	deflate	false	false
+indexes/index.cdx.gz	stored	true	true
+indexes/index.idx	deflate	false	true
+pages/pages.jsonl	deflate	false	true
+
+# Manifest byte counts agree with the ZIP's uncompressed sizes.
+query
+SELECT count(*) FROM wacz_files('${DATA}/example.wacz') WHERE manifest_bytes IS NOT NULL AND manifest_bytes <> size;
+----
+0

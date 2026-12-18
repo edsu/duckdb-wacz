@@ -1,0 +1,4 @@
+{"format": "json-pages-1.0", "id": "pages", "title": "All Pages"}
+{"id": "p1", "url": "https://example.com/", "ts": "2024-01-01T12:00:00Z", "title": "Example", "text": "a"}
+{"id": "p2", "url": "https://example.com/a", "ts": "2024-01-01T12:00:05Z", "title": "Page A"}
+{"id": "p3", "url": "https://example.com/never-captured", "ts": "2024-01-01T12:00:09Z"}

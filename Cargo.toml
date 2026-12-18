@@ -1,0 +1,6 @@
+[workspace]
+resolver = "3"
+members = ["crates/wacz-core", "crates/duckdb-wacz"]
+
+[profile.release]
+lto = true

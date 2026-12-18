@@ -1,0 +1,48 @@
+# The QA cookbook from the plan, as far as the index alone can answer it.
+
+# Pages listed but never captured.
+query
+SELECT p.url FROM wacz_pages('${DATA}/handmade.wacz') p
+ANTI JOIN wacz_captures('${DATA}/handmade.wacz') c ON c.url = p.url;
+----
+https://example.com/never-captured
+
+# Status breakdown per host, excluding revisits.
+query
+SELECT host, status, count(*) FROM wacz_captures('${DATA}/example.wacz')
+WHERE record_type = 'response' GROUP BY ALL ORDER BY ALL;
+----
+example.com	200	4
+example.com	301	1
+example.com	404	1
+other.org	200	1
+
+# Revisit rate.
+query
+SELECT round(avg((record_type = 'revisit')::INT), 3) FROM wacz_captures('${DATA}/example.wacz');
+----
+0.125
+
+# Crawl time span per WACZ.
+query
+SELECT max(ts) - min(ts) FROM wacz_captures('${DATA}/example.wacz');
+----
+1 day
+
+# Latest capture per URL.
+query
+SELECT url, ts, record_type FROM wacz_captures('${DATA}/example.wacz')
+WHERE url = 'https://example.com/'
+QUALIFY row_number() OVER (PARTITION BY url ORDER BY ts DESC) = 1;
+----
+https://example.com/	2024-01-02 12:00:00	revisit
+
+# Same URL captured in more than one WACZ.
+query
+SELECT count(*) FROM (
+  SELECT url FROM wacz_captures('${DATA}/example.wacz')
+  INTERSECT
+  SELECT url FROM wacz_captures('${DATA}/handmade.wacz')
+);
+----
+7

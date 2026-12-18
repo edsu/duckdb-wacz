@@ -1,0 +1,28 @@
+# Failures are query errors, not crashes.
+
+statement error
+SELECT * FROM wacz_captures('${DATA}/does-not-exist.wacz');
+----
+does-not-exist.wacz
+
+statement error
+SELECT * FROM wacz_captures('${DATA}/pages.jsonl');
+----
+end of central directory not found
+
+statement error
+SELECT * FROM wacz_captures('${DATA}/noindex.wacz');
+----
+no CDXJ index
+
+# A WACZ without an index still lists its files.
+query
+SELECT count(*) FROM wacz_files('${DATA}/noindex.wacz');
+----
+2
+
+# The connection survives an error.
+query
+SELECT count(*) FROM wacz_captures('${DATA}/example.wacz');
+----
+8

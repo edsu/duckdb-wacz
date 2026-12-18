@@ -1,0 +1,14 @@
+[package]
+name = "duckdb-wacz"
+version = "0.1.0"
+edition = "2024"
+description = "DuckDB extension for querying WACZ web archives"
+license = "MIT"
+
+[lib]
+name = "wacz"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wacz-core = { path = "../wacz-core" }
+libduckdb-sys = { version = "=1.20001.0", default-features = false, features = ["loadable-extension"] }
