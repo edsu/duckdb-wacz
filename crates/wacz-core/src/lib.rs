@@ -5,6 +5,7 @@
 //! on what the caller plugs in.
 
 pub mod cdxj;
+pub mod logs;
 pub mod pages;
 pub mod read;
 pub mod time;

@@ -1,8 +1,9 @@
-//! The table functions: `wacz_files`, `wacz_captures`, `wacz_pages`.
+//! The table functions: `wacz_files`, `wacz_captures`, `wacz_pages`, `wacz_logs`.
 
 use std::sync::Arc;
 
 use wacz_core::cdxj::Capture;
+use wacz_core::logs::LogEntry;
 use wacz_core::pages::Page;
 use wacz_core::wacz::FileInfo;
 
@@ -138,6 +139,45 @@ impl Table for Pages {
             8 => p.seed.into(),
             9 => p.depth.into(),
             10 => p.load_state.into(),
+            _ => Val::Null,
+        }
+    }
+}
+
+/// One row per crawl-log line, across `logs/*`.
+pub struct Logs;
+
+impl Table for Logs {
+    type Row = (Arc<str>, LogEntry);
+    const NAME: &'static str = "wacz_logs";
+
+    fn columns() -> &'static [(&'static str, ColType)] {
+        &[
+            ("wacz", Varchar),
+            ("file", Varchar),
+            ("ts", Timestamp),
+            ("level", Varchar),
+            ("context", Varchar),
+            ("message", Varchar),
+            ("page", Varchar),
+            ("details", Json),
+        ]
+    }
+
+    fn rows(source: &Source) -> Result<Rows<(Arc<str>, LogEntry)>, BoxError> {
+        Ok(Box::new(source.wacz.logs()))
+    }
+
+    fn value<'a>(s: &'a Source, (file, e): &'a (Arc<str>, LogEntry), col: usize) -> Val<'a> {
+        match col {
+            0 => Val::Str(&s.src),
+            1 => Val::Str(file),
+            2 => e.ts.map_or(Val::Null, Val::Ts),
+            3 => e.level.as_deref().into(),
+            4 => e.context.as_deref().into(),
+            5 => e.message.as_deref().into(),
+            6 => e.page.as_deref().into(),
+            7 => e.details.as_deref().into(),
             _ => Val::Null,
         }
     }

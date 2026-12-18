@@ -23,3 +23,17 @@ extraPages	https://other.org/?q=1
 pages	https://example.com/
 pages	https://example.com/a
 pages	https://example.com/never-captured
+
+# A list of URLs.
+query
+SELECT regexp_extract(wacz, '[^/]+$'), count(*)
+FROM wacz_captures(['${HTTP}/example.wacz', '${HTTP}/handmade.wacz']) GROUP BY ALL ORDER BY 1;
+----
+example.wacz	8
+handmade.wacz	8
+
+# '?' in a URL is a query string, not a glob.
+query
+SELECT count(*) FROM wacz_captures('${HTTP}/example.wacz?token=abc');
+----
+8

@@ -12,3 +12,4 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 wacz-core = { path = "../wacz-core" }
 libduckdb-sys = { version = "=1.20001.0", default-features = false, features = ["loadable-extension"] }
+glob = "0.3.4"

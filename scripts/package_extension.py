@@ -7,6 +7,7 @@ The layout matches ParseExtensionMetaData in DuckDB's extension_load.cpp.
 
 Usage: python3 scripts/package_extension.py LIB OUT PLATFORM EXT_VERSION CAPI_VERSION
 """
+import os
 import shutil
 import sys
 
@@ -19,6 +20,11 @@ def field(s: str) -> bytes:
 
 
 def main(lib, out, platform, ext_version, capi_version):
+    # Write a new file rather than overwriting in place: macOS caches code
+    # signatures per inode, and loading a library whose bytes changed under
+    # the same inode gets the process killed (SIGKILL, exit 137).
+    if os.path.exists(out):
+        os.remove(out)
     shutil.copyfile(lib, out)
     # Fields 1..8 in file order are written last-to-first.
     fields = [

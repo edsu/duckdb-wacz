@@ -46,3 +46,13 @@ SELECT count(*) FROM (
 );
 ----
 7
+
+# Log warnings and errors joined to what was captured anyway.
+query
+SELECT l.level, l.page, c.status
+FROM wacz_logs('${DATA}/handmade.wacz') l
+LEFT JOIN wacz_captures('${DATA}/handmade.wacz') c ON c.url = l.page
+WHERE l.level IN ('warn', 'error') ORDER BY l.ts;
+----
+warn	https://example.com/never-captured	NULL
+error	https://example.com/a	200

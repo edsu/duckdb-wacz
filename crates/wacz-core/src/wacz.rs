@@ -9,6 +9,7 @@ use flate2::read::MultiGzDecoder;
 use serde_json::Value;
 
 use crate::cdxj::{self, Capture};
+use crate::logs::{self, LogEntry};
 use crate::pages::{self, Page};
 use crate::read::RangeReader;
 use crate::zip::{Archive, Entry};
@@ -122,6 +123,28 @@ impl Wacz {
         v
     }
 
+    /// Log members (`logs/*`), in name order.
+    pub fn log_entries(&self) -> Vec<Entry> {
+        let mut v: Vec<Entry> = self
+            .archive
+            .entries
+            .iter()
+            .filter(|e| e.name.starts_with("logs/") && !e.is_dir())
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    }
+
+    /// Stream every log line, tagged with the log's path in the WACZ.
+    pub fn logs(&self) -> impl Iterator<Item = Result<(Arc<str>, LogEntry)>> + Send + 'static {
+        let lines = Lines::new(self.archive.clone(), self.log_entries());
+        lines.filter_map(|r| match r {
+            Ok((path, line)) => logs::parse_line(&line).map(|e| Ok((path, e))),
+            Err(e) => Some(Err(e)),
+        })
+    }
+
     /// Stream every capture in every CDXJ index. Never touches a WARC.
     pub fn captures(&self) -> Result<impl Iterator<Item = Result<Capture>> + Send + 'static> {
         let entries = self.index_entries();
@@ -141,9 +164,21 @@ impl Wacz {
     /// (the file stem, e.g. `pages` or `extraPages`).
     pub fn pages(&self) -> impl Iterator<Item = Result<(Arc<str>, Page)>> + Send + 'static {
         let lines = Lines::new(self.archive.clone(), self.page_entries());
-        lines.filter_map(|r| match r {
-            Ok((list, line)) => match pages::parse_line(&line) {
-                Ok(pages::Line::Page(p)) => Some(Ok((list, p))),
+        let mut last: Option<(Arc<str>, Arc<str>)> = None;
+        lines.filter_map(move |r| match r {
+            Ok((path, line)) => match pages::parse_line(&line) {
+                Ok(pages::Line::Page(p)) => {
+                    // Map each member path to its list name once, not per line.
+                    let list = match &last {
+                        Some((lp, l)) if Arc::ptr_eq(lp, &path) => l.clone(),
+                        _ => {
+                            let l: Arc<str> = Arc::from(stem(&path));
+                            last = Some((path, l.clone()));
+                            l
+                        }
+                    };
+                    Some(Ok((list, p)))
+                }
                 Ok(_) => None,
                 Err(e) => Some(Err(e)),
             },
@@ -159,7 +194,8 @@ fn stem(path: &str) -> &str {
     file.split('.').next().unwrap_or(file)
 }
 
-/// Lines from a sequence of members, decompressing `.gz` members.
+/// Lines from a sequence of members, decompressing `.gz` members. Each line is
+/// tagged with its member's path.
 struct Lines {
     archive: Arc<Archive>,
     pending: VecDeque<Entry>,
@@ -180,7 +216,7 @@ impl Lines {
         } else {
             Box::new(BufReader::new(raw))
         };
-        self.current = Some((Arc::from(stem(&e.name)), reader));
+        self.current = Some((Arc::from(e.name.as_str()), reader));
         Ok(true)
     }
 }

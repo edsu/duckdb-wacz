@@ -1,0 +1,68 @@
+# src can be a path, a list of paths, or a local glob.
+
+query
+SELECT regexp_extract(wacz, '[^/]+$'), count(*)
+FROM wacz_captures(['${DATA}/example.wacz', '${DATA}/handmade.wacz']) GROUP BY ALL ORDER BY 1;
+----
+example.wacz	8
+handmade.wacz	8
+
+query
+SELECT regexp_extract(wacz, '[^/]+$'), count(*) FROM wacz_files('${DATA}/*.wacz') GROUP BY ALL ORDER BY 1;
+----
+example.wacz	6
+handmade.wacz	6
+noindex.wacz	2
+
+# Globs and plain paths mix in a list.
+query
+SELECT count(DISTINCT wacz) FROM wacz_pages(['${DATA}/example.wacz', '${DATA}/h*.wacz']);
+----
+2
+
+# One bad member fails the whole scan, naming the file.
+statement error
+SELECT count(*) FROM wacz_captures('${DATA}/*.wacz');
+----
+noindex.wacz: format error: no CDXJ index
+
+statement error
+SELECT * FROM wacz_files('${DATA}/*.nope');
+----
+no files match
+
+statement error
+SELECT * FROM wacz_files('s3://bucket/*.wacz');
+----
+globs work only for local paths
+
+# Bad arguments are errors, never crashes.
+statement error
+SELECT * FROM wacz_files(NULL);
+----
+src is NULL
+
+statement error
+SELECT * FROM wacz_files(NULL::VARCHAR);
+----
+src is NULL
+
+statement error
+SELECT * FROM wacz_files(['${DATA}/example.wacz', NULL]);
+----
+only non-NULL strings
+
+statement error
+SELECT * FROM wacz_files([]::VARCHAR[]);
+----
+src list is empty
+
+statement error
+SELECT * FROM wacz_files(42);
+----
+must be a string or a list of strings
+
+query
+SELECT count(*) FROM wacz_files('${DATA}/example.wacz');
+----
+6

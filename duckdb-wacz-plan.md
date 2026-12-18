@@ -20,7 +20,7 @@ A DuckDB extension, written in Rust, for querying WACZ files and multi-WACZ coll
 
 ## Function surface
 
-All table functions take `src`: a WACZ path or URL, a glob, a list, or a multi-WACZ manifest.
+All table functions take `src`: a WACZ path or URL, a glob, a list, or a multi-WACZ manifest. (Done: path, URL, list, local glob. Not yet: remote glob, manifest.)
 
 ### Table functions (index-only)
 
@@ -30,7 +30,7 @@ All table functions take `src`: a WACZ path or URL, a glob, a list, or a multi-W
 | `wacz_captures(src)` | one per CDXJ line | alias `read_wacz`; the main table; never opens a WARC |
 | `wacz_pages(src)` | one per page-list entry | `pages/pages.jsonl` plus extra lists, with a `list` column |
 | `wacz_metadata(src)` | one per WACZ | parsed `datapackage.json` |
-| `wacz_logs(src)` | one per log line | Browsertrix crawl logs (believed to be JSON lines under `logs/`; confirm) |
+| `wacz_logs(src)` | one per log line | Browsertrix crawl logs, JSON lines under `logs/`; `details` as JSON |
 | `wacz_verify(src)` | one per member | hash check against the manifest; **downloads every member it checks** |
 | `wacz_scan_stats()` | per query | requests made, bytes fetched (semantics to settle in the spike) |
 
@@ -171,7 +171,23 @@ Findings while building it:
 - Digest formats differ across tools: py-wacz writes `sha1:BASE32`, Browsertrix writes bare sha256 hex. Revisit resolution and cross-tool digest joins need to normalize, or they'll silently miss.
 - Browsertrix stores every member uncompressed and writes a plain `indexes/index.cdxj` (no ZipNum) for small crawls. Text and screenshots live in separate WARCs referenced by `urn:text:` and `urn:view:` entries.
 
-Not yet: `src` as a list or glob, parallel scan, `wacz_metadata`, `wacz_logs`.
+### Milestone 2: logs and multi-WACZ sources (done 2026-12-18)
+
+- [x] `wacz_logs`, with `details` exposed as DuckDB's JSON type (a VARCHAR aliased `JSON`) and a `page` column from `details.page` / `details.url`
+- [x] `src` as a list of paths/URLs, and local globs (expanded with the `glob` crate)
+- [x] Scans chain lazily across sources; every row carries `wacz`
+- [x] Checked against three public WACZs on GitHub Pages (~85 MB) as one list: 1.7 s
+
+Findings:
+
+- **DuckDB rejects subqueries in table-function arguments**, so `wacz_captures((SELECT list(file) FROM glob(...)))` can't work. Local globs are expanded in the adapter; remote globs need `duckdb_v2_file_system_path_glob` (Phase 3). Until then, remote collections are passed as lists.
+- **C API value accessors throw C++ exceptions on NULL values**, and an exception unwinding into Rust aborts the process ("Rust cannot catch foreign exceptions"). `wacz_files(NULL::VARCHAR)` crashed DuckDB until every value is checked with `duckdb_is_null_value` first. Every C API call that can throw needs this kind of guard; worth auditing as the adapter grows, and a good target for the fuzzing in the testing plan.
+- **macOS kills a process that loads a library rewritten in place** (cached code signature per inode, exit 137). The packaging script now writes a fresh file.
+- **Page text can't be skipped.** It's inline in deflated JSONL, so `wacz_pages` reads it even though it doesn't output it. On one public crawl the page lists were 24 MB against a 0.7 MB index. Only a format change (or caching) can help; documented in the README.
+- **One bad WACZ fails a multi-WACZ query.** Intentional for now (loud beats silently partial); an `ignore_errors` option is a candidate.
+- **WACZs are opened one after another at bind,** because only bind can reach the client context and filesystem in the stable API (there's no init-time equivalent). Each costs a HEAD plus two or three reads, so large remote collections bind slowly. Opening could be parallelized inside bind with threads, since file handles are independent.
+
+Not yet: parallel scan, `wacz_metadata`, remote globs, multi-WACZ manifests.
 
 ### Phase 0: spike, schema, corpus (1–2 weeks, overlaps Milestone 1)
 
@@ -194,7 +210,7 @@ Not yet: `src` as a list or glob, parallel scan, `wacz_metadata`, `wacz_logs`.
 ### Phase 2: collections (~2–3 weeks)
 
 - [ ] Multi-WACZ resolution (both shapes, relative URLs, recursion)
-- [ ] Glob and list `src`
+- [x] List `src` and local globs (remote globs wait on v2 in Phase 3)
 - [ ] Parallel scan, one task per WACZ, with a concurrency cap
 - [ ] Hash-keyed cache for central directories and indexes
 - [ ] `wacz_scan_stats()`
@@ -209,7 +225,7 @@ Not yet: `src` as a list or glob, parallel scan, `wacz_metadata`, `wacz_logs`.
 
 ### Phase 4: logs and records (~4–6 weeks; the largest)
 
-- [ ] `wacz_logs`
+- [x] `wacz_logs` (done early, in Milestone 2)
 - [ ] `wacz_body`, `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`: per-chunk range coalescing, per-record gunzip, WARC/HTTP parsing
 - [ ] Revisit resolution (within WACZ default), body cap with truncation flag, decode option
 

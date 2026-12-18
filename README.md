@@ -37,7 +37,16 @@ SET auto_fallback_to_full_download = false;
 
 ## Functions
 
-Each takes one WACZ path or URL.
+Each takes `src`: a WACZ path or URL, a list of them, or a local glob.
+
+```sql
+SELECT * FROM wacz_captures('crawl.wacz');
+SELECT * FROM wacz_captures(['a.wacz', 'https://example.org/b.wacz']);
+SELECT * FROM wacz_captures('crawls/*.wacz');          -- local paths only for now
+SELECT * FROM wacz_captures(['old/*.wacz', 'new.wacz']);
+```
+
+Every row's `wacz` column says which WACZ it came from. If any WACZ fails (missing, not a ZIP, no index), the whole query fails with that file's name. Remote globs (`s3://bucket/*.wacz`) aren't supported yet; pass a list of URLs instead.
 
 ### `wacz_captures(src)` (alias `read_wacz`)
 
@@ -60,7 +69,13 @@ One row per CDXJ index line. Never reads WARC data.
 
 ### `wacz_pages(src)`
 
-One row per entry in `pages/*.jsonl` (the format header line is skipped). `list` is the file's stem (`pages`, `extraPages`). Columns: `wacz`, `list`, `id`, `url`, `ts`, `title`, `status`, `mime`, `seed`, `depth`, `load_state`. Extracted page text isn't exposed.
+One row per entry in `pages/*.jsonl` (the format header line is skipped). `list` is the file's stem (`pages`, `extraPages`). Columns: `wacz`, `list`, `id`, `url`, `ts`, `title`, `status`, `mime`, `seed`, `depth`, `load_state`.
+
+Extracted page text isn't exposed, but it is still read: it sits inline in the page lists, which are usually deflated, so there's no way to skip it. On crawls with text extraction, page lists can be much larger than the index (24 MB vs 0.7 MB in one public example), and `wacz_pages` costs correspondingly more over the network.
+
+### `wacz_logs(src)`
+
+One row per line of each file under `logs/` (Browsertrix crawl logs). Columns: `wacz`, `file`, `ts`, `level`, `context`, `message`, `page` (from `details.page` or `details.url`), and `details` as JSON, so `details->>'workerid'` works. Lines that aren't JSON come through with only `message` set. WACZs without logs give zero rows.
 
 ### `wacz_files(src)`
 
@@ -104,6 +119,24 @@ SELECT * FROM wacz_captures('crawl.wacz')
 QUALIFY row_number() OVER (PARTITION BY url ORDER BY ts DESC) = 1;
 ```
 
+Log warnings and errors, with what was captured anyway:
+
+```sql
+SELECT l.ts, l.level, l.message, l.page, c.status
+FROM wacz_logs('crawl.wacz') l
+LEFT JOIN wacz_captures('crawl.wacz') c ON c.url = l.page
+WHERE l.level IN ('warn', 'error')
+ORDER BY l.ts;
+```
+
+Captures per crawl across a collection:
+
+```sql
+SELECT wacz, count(*), min(ts), max(ts)
+FROM wacz_captures('crawls/*.wacz')
+GROUP BY ALL ORDER BY min(ts);
+```
+
 URLs captured in both of two crawls:
 
 ```sql
@@ -114,7 +147,7 @@ SELECT url FROM wacz_captures('b.wacz');
 
 ## Layout
 
-- `crates/wacz-core`: format handling in plain Rust (ZIP/ZIP64, CDXJ, page lists). No DuckDB dependency; all I/O goes through a `RangeReader` trait.
+- `crates/wacz-core`: format handling in plain Rust (ZIP/ZIP64, CDXJ, page lists, logs). No DuckDB dependency; all I/O goes through a `RangeReader` trait.
 - `crates/duckdb-wacz`: the DuckDB adapter, on the stable C API. Implements `RangeReader` over DuckDB's filesystem and registers the table functions.
 - `tests/corpus/make_corpus.py`: regenerates the fixtures in `tests/data` (`make corpus`, needs `uv`).
 - `tests/sql/*.test`: SQL tests run against the built extension (`make test`). Remote tests use `tests/range_server.py`, which logs every request so tests can assert how many bytes a query fetched.

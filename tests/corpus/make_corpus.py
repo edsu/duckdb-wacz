@@ -74,6 +74,7 @@ def write_handmade(path, warc, reference_wacz):
     - ZIP64 extra fields in local headers but not in the central directory,
       so local and central extra-field lengths differ
     - a ZIP comment, so the end-of-central-directory scan has to look past it
+    - a Browsertrix-style JSON-lines log, plus one plain-text line
     """
     import gzip
     import zipfile
@@ -91,6 +92,12 @@ def write_handmade(path, warc, reference_wacz):
         {"format": "json-pages-1.0", "id": "extra-pages", "title": "Extra Pages"},
         {"id": "x1", "url": "https://other.org/?q=1", "ts": "2024-01-01T12:00:10Z", "depth": 2},
     ]
+    log = [
+        {"timestamp": "2024-01-01T12:00:00.000Z", "logLevel": "info", "context": "general", "message": "Crawl starting", "details": {}},
+        {"timestamp": "2024-01-01T12:00:01.500Z", "logLevel": "info", "context": "worker", "message": "Worker starting", "details": {"workerid": 0}},
+        {"timestamp": "2024-01-01T12:00:09.000Z", "logLevel": "warn", "context": "pageStatus", "message": "Page Load Timeout", "details": {"page": "https://example.com/never-captured", "workerid": 0, "seconds": 90}},
+        {"timestamp": "2024-01-01T12:00:10.000Z", "logLevel": "error", "context": "behaviorScript", "message": "Behavior error", "details": {"url": "https://example.com/a", "type": "autoscroll"}},
+    ]
     jsonl = lambda rows: ("\n".join(json.dumps(r) for r in rows) + "\n").encode()
 
     members = [
@@ -98,6 +105,7 @@ def write_handmade(path, warc, reference_wacz):
         ("indexes/index.cdxj", cdxj, zipfile.ZIP_STORED),
         ("pages/pages.jsonl", jsonl(pages), zipfile.ZIP_DEFLATED),
         ("pages/extraPages.jsonl", jsonl(extra), zipfile.ZIP_DEFLATED),
+        ("logs/crawl-20240101120000.log", jsonl(log) + b"plain text line from another tool\n", zipfile.ZIP_STORED),
     ]
     resources = [
         {"name": n.split("/")[-1], "path": n, "hash": "sha256:" + __import__("hashlib").sha256(b).hexdigest(), "bytes": len(b)}

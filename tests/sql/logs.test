@@ -1,0 +1,22 @@
+# wacz_logs: crawl logs under logs/
+
+query
+SELECT file, ts, level, context, message, page FROM wacz_logs('${DATA}/handmade.wacz') ORDER BY ts NULLS LAST;
+----
+logs/crawl-20240101120000.log	2024-01-01 12:00:00	info	general	Crawl starting	NULL
+logs/crawl-20240101120000.log	2024-01-01 12:00:01.5	info	worker	Worker starting	NULL
+logs/crawl-20240101120000.log	2024-01-01 12:00:09	warn	pageStatus	Page Load Timeout	https://example.com/never-captured
+logs/crawl-20240101120000.log	2024-01-01 12:00:10	error	behaviorScript	Behavior error	https://example.com/a
+logs/crawl-20240101120000.log	NULL	NULL	NULL	plain text line from another tool	NULL
+
+# details is JSON, so the arrow operators work directly.
+query
+SELECT typeof(details), details->>'seconds' FROM wacz_logs('${DATA}/handmade.wacz') WHERE level = 'warn';
+----
+JSON	90
+
+# No logs/ directory: zero rows, not an error.
+query
+SELECT count(*) FROM wacz_logs('${DATA}/example.wacz');
+----
+0

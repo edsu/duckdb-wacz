@@ -3,6 +3,7 @@
 //! Built on DuckDB's stable C API (v1.5.6+). This crate is the thin adapter;
 //! format handling lives in `wacz-core`.
 
+mod expand;
 mod fs;
 mod functions;
 mod table;
@@ -12,7 +13,7 @@ use std::ptr;
 
 use libduckdb_sys as ffi;
 
-use functions::{Captures, Files, Pages};
+use functions::{Captures, Files, Logs, Pages};
 use table::{Table, register};
 
 /// Lowest C API version we need: client context and filesystem access became
@@ -38,6 +39,7 @@ unsafe fn init(info: ffi::duckdb_extension_info, access: *const ffi::duckdb_exte
             register::<Captures>(con, Captures::NAME)?;
             register::<Captures>(con, "read_wacz")?;
             register::<Pages>(con, Pages::NAME)?;
+            register::<Logs>(con, Logs::NAME)?;
             Ok(true)
         })();
         ffi::duckdb_disconnect(&mut con);
