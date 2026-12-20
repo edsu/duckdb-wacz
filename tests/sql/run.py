@@ -62,13 +62,18 @@ class Server:
         if no_ranges:
             args.append("--no-ranges")
         self.proc = subprocess.Popen(args)
-        for _ in range(50):
+        # A cold CI runner can take several seconds to start Python.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"range server exited with status {self.proc.returncode}")
             try:
-                socket.create_connection(("127.0.0.1", self.port), timeout=0.1).close()
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.5).close()
                 return
             except OSError:
                 time.sleep(0.1)
-        raise RuntimeError("range server did not start")
+        self.proc.kill()
+        raise RuntimeError("range server did not start within 30 seconds")
 
     def stop(self):
         self.proc.terminate()
