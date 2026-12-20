@@ -288,6 +288,10 @@ SELECT url FROM wacz_captures('b.wacz');</code></pre></div>
     <dd>One row per WACZ: title, the software that made it, when it was created, and the whole manifest as JSON.</dd>
     <dt>wacz_files(src)</dt>
     <dd>The files inside the WACZ, with sizes and hashes from its manifest.</dd>
+    <dt>wacz_body(wacz, warc_file, offset, length)</dt>
+    <dd>The archived payload of one record, decoded. Pass it the columns of <code>wacz_captures</code>.</dd>
+    <dt>wacz_http_headers(…), wacz_warc_headers(…)</dt>
+    <dd>A record's HTTP or WARC headers as a list of name and value pairs; <code>wacz_header(headers, name)</code> picks one out.</dd>
   </dl>
   <p>The <a href="https://github.com/edsu/duckdb-wacz#readme">README</a> lists every column.</p>
 

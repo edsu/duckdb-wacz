@@ -17,3 +17,11 @@ query
 SELECT count(*) FROM wacz_logs('${TMP}/many/*.wacz');
 ----
 1000
+
+# The record functions keep one file open per thread, whatever the number
+# of WACZs they read.
+query
+SELECT count(*), sum(octet_length(wacz_body(wacz, warc_file, warc_offset, warc_length)))
+FROM wacz_captures('${TMP}/many/*.wacz');
+----
+1600	60025000

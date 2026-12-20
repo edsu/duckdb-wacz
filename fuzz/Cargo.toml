@@ -28,3 +28,10 @@ path = "fuzz_targets/lines.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "record"
+path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false

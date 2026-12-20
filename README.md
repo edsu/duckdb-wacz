@@ -4,7 +4,7 @@ A DuckDB extension for querying [WACZ](https://specs.webrecorder.net/wacz/1.1.1/
 
 It reads the indexes a WACZ already carries (the CDXJ, page lists, and manifest), so questions like "what did this crawl capture, and what went wrong?" are answered without touching WARC data. Over HTTP it uses range requests: a 300 KB test WACZ is queried with about 70 KB of traffic, and the ratio improves as archives grow.
 
-Status: early. See [`duckdb-wacz-plan.md`](duckdb-wacz-plan.md) for the roadmap.
+Status: early. See [`duckdb-wacz-plan.md`](duckdb-wacz-plan.md) for the roadmap. This extension has been developed using Claude Code.
 
 ## Install
 
@@ -63,7 +63,7 @@ Every row's `wacz` column says which WACZ it came from. If any WACZ fails (missi
 
 ### `wacz_captures(src)` (alias `read_wacz`)
 
-One row per CDXJ index line. Never reads WARC data.
+One row per CDXJ index line. Never reads WARC data; see [Record content](#record-content) for that.
 
 | column | type | notes |
 |---|---|---|
@@ -101,6 +101,38 @@ SELECT wacz, title, software, created FROM wacz_metadata('crawls/*.wacz') ORDER 
 ### `wacz_files(src)`
 
 One row per ZIP member, joined to `datapackage.json`. Columns: `wacz`, `path`, `method` (`stored`/`deflate`), `compressed_size`, `size`, `crc32`, `local_header_offset`, `hash`, `manifest_bytes`.
+
+### Record content
+
+Scalar functions read one WARC record per row. They take the `wacz`, `warc_file`, `warc_offset` and `warc_length` columns of `wacz_captures`, so they run only on the rows a query keeps, and over HTTP they fetch just those records.
+
+| function | returns |
+|---|---|
+| `wacz_warc_headers(wacz, warc_file, offset, length)` | the WARC headers, as `LIST(STRUCT(name VARCHAR, value VARCHAR))` |
+| `wacz_http_headers(wacz, warc_file, offset, length)` | the HTTP headers, same type; NULL for records without an HTTP message (`resource` records) |
+| `wacz_body(wacz, warc_file, offset, length[, decode])` | the payload as a BLOB: the HTTP body, or the whole block of a `resource` record |
+| `wacz_header(headers, name)` | the first value of `name` in a header list, ignoring case; NULL if absent |
+
+Headers are lists, not maps, because names repeat (`Set-Cookie`). `wacz_body` undoes chunked transfer encoding and gzip or deflate content encoding unless `decode` is false; other encodings (such as `br`) come back as stored. A revisit has no body of its own (it's an empty BLOB); finding the original it points to isn't supported yet. NULL arguments give NULL.
+
+A body larger than `wacz_max_body_bytes` (default 16 MiB, measured after decoding) is an error, not a truncation: `SET wacz_max_body_bytes = 100000000` raises it. The cap bounds each body; a query holds up to a vector's worth (2,048 rows) of them at once.
+
+```sql
+-- Redirects and where they go
+SELECT url, status, wacz_header(wacz_http_headers(wacz, warc_file, warc_offset, warc_length), 'location') AS location
+FROM wacz_captures('crawl.wacz') WHERE status BETWEEN 300 AND 399;
+
+-- The HTML of one page (decode() needs UTF-8; it errors on other charsets)
+SELECT decode(wacz_body(wacz, warc_file, warc_offset, warc_length))
+FROM wacz_captures('crawl.wacz') WHERE url = 'https://example.com/' AND mime = 'text/html' LIMIT 1;
+
+-- Pages served without a Content-Security-Policy
+SELECT url FROM wacz_captures('crawl.wacz')
+WHERE mime = 'text/html' AND status = 200
+  AND wacz_header(wacz_http_headers(wacz, warc_file, warc_offset, warc_length), 'content-security-policy') IS NULL;
+```
+
+The WARCs must be stored uncompressed in the ZIP, as the WACZ spec recommends and the usual tools do (each record is gzipped on its own instead).
 
 ## QA cookbook
 

@@ -1,0 +1,112 @@
+# Record content: wacz_warc_headers, wacz_http_headers, wacz_body, wacz_header.
+
+query
+SELECT url, wacz_header(wacz_warc_headers(wacz, warc_file, warc_offset, warc_length), 'warc-type'),
+       wacz_header(wacz_http_headers(wacz, warc_file, warc_offset, warc_length), 'CONTENT-TYPE')
+FROM wacz_captures('${DATA}/example.wacz') WHERE url LIKE '%/a' OR url LIKE '%style.css' ORDER BY url;
+----
+https://example.com/a	response	text/html
+https://example.com/style.css	response	text/css
+
+# Headers are a list of name/value pairs, in record order.
+query
+SELECT typeof(h), len(h), h[1].name, h[1].value
+FROM (SELECT wacz_http_headers(wacz, warc_file, warc_offset, warc_length) h
+      FROM wacz_captures('${DATA}/example.wacz') WHERE url = 'https://example.com/old');
+----
+STRUCT("name" VARCHAR, "value" VARCHAR)[]	3	Content-Type	text/html
+
+# Redirect targets, from the Location header.
+query
+SELECT url, status, wacz_header(wacz_http_headers(wacz, warc_file, warc_offset, warc_length), 'location')
+FROM wacz_captures('${DATA}/example.wacz') WHERE status BETWEEN 300 AND 399;
+----
+https://example.com/old	301	https://example.com/a
+
+query
+SELECT decode(wacz_body(wacz, warc_file, warc_offset, warc_length))
+FROM wacz_captures('${DATA}/example.wacz') WHERE url = 'https://other.org/?q=1';
+----
+{"q": 1}
+
+# Every body, in a query that runs on several threads.
+query
+SELECT count(*), sum(octet_length(wacz_body(wacz, warc_file, warc_offset, warc_length))),
+       sum(octet_length(wacz_body(wacz, warc_file, warc_offset, warc_length, false)))
+FROM wacz_captures(['${DATA}/example.wacz', '${DATA}/handmade.wacz']);
+----
+16	600250	600250
+
+# A revisit has HTTP headers but no body.
+query
+SELECT len(wacz_http_headers(wacz, warc_file, warc_offset, warc_length)),
+       octet_length(wacz_body(wacz, warc_file, warc_offset, warc_length))
+FROM wacz_captures('${DATA}/example.wacz') WHERE record_type = 'revisit';
+----
+1	0
+
+# NULL in, NULL out.
+query
+SELECT wacz_body(NULL, 'example.warc.gz', 0, 347) IS NULL,
+       wacz_warc_headers('${DATA}/example.wacz', NULL, 0, 347) IS NULL,
+       wacz_body('${DATA}/example.wacz', 'example.warc.gz', 0, 347, NULL) IS NULL,
+       wacz_header(NULL, 'x') IS NULL,
+       wacz_header([{'name': 'A', 'value': '1'}], NULL) IS NULL,
+       wacz_header([{'name': 'A', 'value': '1'}, {'name': 'a', 'value': '2'}], 'a'),
+       wacz_header([{'name': 'A', 'value': '1'}], 'b') IS NULL,
+       wacz_header([], 'b') IS NULL,
+       wacz_header([NULL, {'name': 'b', 'value': NULL}, {'name': 'b', 'value': '3'}], 'B') IS NULL;
+----
+true	true	true	true	true	1	true	true	true
+
+# The body cap is an error, never a silent truncation.
+query
+SELECT current_setting('wacz_max_body_bytes');
+----
+16777216
+
+statement error
+SET wacz_max_body_bytes = 1000; SELECT wacz_body(wacz, warc_file, warc_offset, warc_length) FROM wacz_captures('${DATA}/example.wacz');
+----
+over the 1000-byte limit (raise it with SET wacz_max_body_bytes
+
+# Headers don't read the body, so the cap doesn't apply to them.
+query
+SET wacz_max_body_bytes = 1000; SELECT count(wacz_http_headers(wacz, warc_file, warc_offset, warc_length)) FROM wacz_captures('${DATA}/example.wacz');
+----
+8
+
+statement error
+SET wacz_max_body_bytes = 0; SELECT wacz_body('${DATA}/example.wacz', 'example.warc.gz', 0, 347);
+----
+wacz_max_body_bytes must be positive
+
+statement error
+SELECT wacz_body('${DATA}/example.wacz', 'example.warc.gz', -1, 347);
+----
+negative offset or length
+
+statement error
+SELECT wacz_body('${DATA}/example.wacz', 'nope.warc.gz', 0, 347);
+----
+no archive/nope.warc.gz in the WACZ
+
+statement error
+SELECT wacz_body('${DATA}/example.wacz', 'example.warc.gz', 1, 347);
+----
+example.warc.gz at 1
+
+statement error
+SELECT wacz_body('${DATA}/example.wacz', 'example.warc.gz', 0, 100000000);
+----
+lies outside example.warc.gz
+
+statement error
+SELECT wacz_body('${DATA}/does-not-exist.wacz', 'example.warc.gz', 0, 347);
+----
+does-not-exist.wacz
+
+statement error
+SELECT wacz_body('${DATA}/example.wacz', 'example.warc.gz', 0);
+----
+No function matches

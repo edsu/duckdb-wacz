@@ -38,7 +38,7 @@ All table functions take `src`: a WACZ path or URL, a glob, a list, or a multi-W
 
 | Function | Returns |
 |---|---|
-| `wacz_body(wacz, warc_file, offset, length)` | `BLOB`, capped by `max_body_bytes` |
+| `wacz_body(wacz, warc_file, offset, length[, decode])` | `BLOB`, capped by `wacz_max_body_bytes` |
 | `wacz_http_headers(wacz, warc_file, offset, length)` | `LIST(STRUCT(name, value))` |
 | `wacz_warc_headers(wacz, warc_file, offset, length)` | `LIST(STRUCT(name, value))` |
 | `wacz_header(headers, name)` | first value for `name`, case-insensitive |
@@ -59,7 +59,7 @@ The earlier `wacz_records(src, …)` table function is dropped: a table function
 
 - `resolve_revisits := true`: join revisit records to originals by digest. Within one WACZ by default; across a collection needs a digest map over every WACZ and is opt-in.
 - `decode := true`: de-chunk and decode `Content-Encoding` for bodies.
-- `max_body_bytes` setting: default cap so a stray query doesn't pull gigabytes. Truncation is reported (`wacz_body_info()` or a struct return with `truncated`), never silent.
+- `wacz_max_body_bytes` setting (done; default 16 MiB): a body over the cap is a query error naming the setting, never a silent truncation. A truncating variant with a `truncated` flag can come later if the error proves awkward.
 - `record_types := […]`: include request and metadata records (default: response and revisit).
 - `wacz_pruning` setting: turn index pruning on or off (used heavily in tests).
 
@@ -105,7 +105,7 @@ Use these to drive schema decisions and the docs cookbook. Checked items are in 
 - [x] Seeds or pages listed in `pages.jsonl` with no matching capture, or with non-200 status
 - [x] Status and MIME breakdown per host
 - [ ] Crawler-trap detection: SURT prefixes with many distinct query-string variants
-- [ ] Redirect chains (needs `wacz_http_headers` for `Location`)
+- [x] Redirect chains (`wacz_header(wacz_http_headers(...), 'location')`)
 - [x] Revisit and duplicate rates
 - [x] Crawl time span per WACZ and per collection
 - [x] Same URL captured across WACZs (overlap between crawls)
@@ -196,7 +196,7 @@ Not yet: parallel scan, remote globs, multi-WACZ manifests.
 The phases below are the long-term map; the near-term order cuts across them:
 
 1. `wacz_metadata`, finishing Phase 1 (done).
-2. A first version of record content from Phase 4: `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`, `wacz_body`. One record per call, a body size cap, chunked and gzip decoding. Batching reads per chunk, revisit resolution, and other encodings come later. Feasible on the stable API: `duckdb_scalar_function_get_client_context` (scalar bind) is in v1.5.6.
+2. (Done 2026-12-20.) A first version of record content from Phase 4: `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`, `wacz_body`. One record per call, a body size cap, chunked and gzip decoding. Batching reads per chunk, revisit resolution, and other encodings come later. Feasible on the stable API: `duckdb_scalar_function_get_client_context` (scalar bind) is in v1.5.6.
 3. Parallel opening and scanning of many WACZs from Phase 2, and `ignore_errors`.
 
 Phase 3 (pruning on the v2 API) waits until index size is the bottleneck.
@@ -238,7 +238,8 @@ Phase 3 (pruning on the v2 API) waits until index size is the bottleneck.
 ### Phase 4: logs and records (~4–6 weeks; the largest)
 
 - [x] `wacz_logs` (done early, in Milestone 2)
-- [ ] `wacz_body`, `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`: per-chunk range coalescing, per-record gunzip, WARC/HTTP parsing
+- [x] `wacz_body`, `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`: per-record gunzip, WARC/HTTP parsing, chunked/gzip/deflate decoding, one file handle per thread
+- [ ] Per-chunk range coalescing for records (each record is one read today)
 - [ ] Revisit resolution (within WACZ default), body cap with truncation flag, decode option
 
 ### Phase 5: verify and release
@@ -282,7 +283,7 @@ Phase 3 (pruning on the v2 API) waits until index size is the bottleneck.
 ## Open questions
 
 - Request and metadata records: same table with `record_types :=`, or separate functions?
-- Default `max_body_bytes`?
+- ~~Default `max_body_bytes`?~~ 16 MiB, as `wacz_max_body_bytes`.
 - Name: `duckdb-wacz` / `wacz` extension?
 
 ## References

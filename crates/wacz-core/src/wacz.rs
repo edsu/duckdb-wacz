@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use flate2::read::MultiGzDecoder;
 use serde_json::Value;
@@ -11,8 +11,9 @@ use serde_json::Value;
 use crate::cdxj::{self, Capture};
 use crate::logs::{self, LogEntry};
 use crate::pages::{self, Page};
-use crate::read::RangeReader;
-use crate::zip::{Archive, Entry};
+use crate::read::{RangeRead, RangeReader};
+use crate::warc;
+use crate::zip::{Archive, Entry, Method};
 use crate::{Error, Result};
 
 /// Manifests bigger than this are refused rather than loaded.
@@ -22,6 +23,10 @@ const MAX_DATAPACKAGE: u64 = 64 << 20;
 /// under a megabyte; the limit stops a small, highly compressed member with
 /// no newlines from being read into memory whole.
 const MAX_LINE: u64 = 64 << 20;
+
+/// Read size for records. The CDXJ gives each record's length, so most are
+/// one request; a large one is read in pieces as the body is consumed.
+const RECORD_CHUNK: usize = 1 << 20;
 
 /// One member of the WACZ, joined to its manifest entry if it has one.
 #[derive(Debug, Clone)]
@@ -70,6 +75,8 @@ pub struct Metadata {
 pub struct Wacz {
     archive: Arc<Archive>,
     resources: HashMap<String, Resource>,
+    /// Data offsets of WARC members, found on first use.
+    warc_offsets: Mutex<HashMap<String, (u64, u64)>>,
 }
 
 /// Parse `datapackage.json`, if the archive has one.
@@ -103,7 +110,7 @@ impl Wacz {
                 }
             }
         }
-        Ok(Wacz { archive, resources })
+        Ok(Wacz { archive, resources, warc_offsets: Mutex::default() })
     }
 
     /// The WACZ's description from `datapackage.json`, read again from the
@@ -130,6 +137,42 @@ impl Wacz {
             has_datapackage_digest,
             datapackage: Some(dp.to_string()),
         })
+    }
+
+    /// Read the record at `offset` and `length` (from the CDXJ) in
+    /// `archive/<warc_file>`. The WARC must be stored, not compressed, in the
+    /// ZIP, as the WACZ spec requires, so the record can be read directly.
+    pub fn record(&self, warc_file: &str, offset: u64, length: u64, opts: &warc::Options) -> Result<warc::Record> {
+        let (start, size) = self.warc_member(warc_file)?;
+        if offset.checked_add(length).is_none_or(|end| end > size) {
+            return Err(Error::Format(format!(
+                "record at {offset}+{length} lies outside {warc_file} ({size} bytes)"
+            )));
+        }
+        let r = RangeRead::with_chunk(self.archive.reader().clone(), start + offset, length, RECORD_CHUNK);
+        warc::read_record(r, opts)
+    }
+
+    /// Data offset and size of `archive/<warc_file>`.
+    fn warc_member(&self, warc_file: &str) -> Result<(u64, u64)> {
+        let mut cache = self.warc_offsets.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(&v) = cache.get(warc_file) {
+            return Ok(v);
+        }
+        let name = format!("archive/{warc_file}");
+        let e = self
+            .archive
+            .find(&name)
+            .ok_or_else(|| Error::Format(format!("no {name} in the WACZ")))?;
+        if e.method != Method::Stored {
+            return Err(Error::Format(format!("{name} is compressed in the ZIP, so its records can't be read")));
+        }
+        let start = self.archive.data_offset(e)?;
+        if start.checked_add(e.size).is_none_or(|end| end > self.archive.reader().size().unwrap_or(0)) {
+            return Err(Error::Zip(format!("{name} lies outside the file")));
+        }
+        cache.insert(warc_file.to_string(), (start, e.size));
+        Ok((start, e.size))
     }
 
     pub fn archive(&self) -> &Archive {
@@ -393,6 +436,25 @@ mod tests {
             let w = Wacz::open(Arc::new(MemReader(z))).unwrap();
             assert_eq!(w.metadata().unwrap().title.as_deref(), Some("T"), "comment of {n}");
         }
+    }
+
+    #[test]
+    fn records_by_offset() {
+        let a = b"WARC/1.0\r\nWARC-Type: resource\r\nContent-Length: 3\r\n\r\nabc\r\n\r\n";
+        let b = b"WARC/1.0\r\nWARC-Type: resource\r\nContent-Length: 2\r\n\r\nxy\r\n\r\n";
+        let warc = [&a[..], &b[..]].concat();
+        let w = wacz(&[("datapackage.json", b"{}"), ("archive/x.warc", &warc)]);
+        let opts = warc::Options { body: true, decode: true, max_body: 100 };
+        let (al, bl) = (a.len() as u64, b.len() as u64);
+        assert_eq!(w.record("x.warc", 0, al, &opts).unwrap().body.unwrap(), b"abc");
+        assert_eq!(w.record("x.warc", al, bl, &opts).unwrap().body.unwrap(), b"xy");
+        // Cached member offset, same answer.
+        assert_eq!(w.record("x.warc", al, bl, &opts).unwrap().body.unwrap(), b"xy");
+        let err = |f, o, l| w.record(f, o, l, &opts).unwrap_err().to_string();
+        assert!(err("x.warc", al, bl + 1).contains("lies outside"));
+        assert!(err("x.warc", u64::MAX, 2).contains("lies outside"));
+        assert!(err("y.warc", 0, 1).contains("no archive/y.warc"));
+        assert!(err("x.warc", 1, al).contains("not a WARC"));
     }
 
     #[test]

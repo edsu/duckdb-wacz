@@ -10,6 +10,7 @@ pub mod pages;
 pub mod read;
 pub mod time;
 pub mod wacz;
+pub mod warc;
 pub mod zip;
 
 use std::fmt;

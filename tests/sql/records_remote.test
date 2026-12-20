@@ -1,0 +1,19 @@
+# Reading one record over HTTP fetches that record, not the WARC.
+
+require http
+
+reset http-log
+
+query
+SELECT octet_length(wacz_body(wacz, warc_file, warc_offset, warc_length))
+FROM wacz_captures('${HTTP}/example.wacz') WHERE url = 'https://example.com/a';
+----
+32
+
+# The scalar function opens the WACZ again (tail, central directory,
+# manifest), then reads a local header and the record's 335 bytes; never the
+# 300 KB big.bin.
+query
+SELECT count(*) <= 14, sum(bytes) < 15000 FROM read_json_auto('${HTTP_LOG}');
+----
+true	true

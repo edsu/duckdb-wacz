@@ -149,7 +149,7 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 }
 
 /// Run `f`, converting errors and panics into a message for DuckDB.
-fn guarded(f: impl FnOnce() -> Result<(), BoxError>) -> Result<(), String> {
+pub fn guarded(f: impl FnOnce() -> Result<(), BoxError>) -> Result<(), String> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => Err(e.to_string()),

@@ -6,6 +6,7 @@
 mod expand;
 mod fs;
 mod functions;
+mod scalar;
 mod table;
 
 use std::ffi::CString;
@@ -41,6 +42,7 @@ unsafe fn init(info: ffi::duckdb_extension_info, access: *const ffi::duckdb_exte
             register::<Captures>(con, "read_wacz")?;
             register::<Pages>(con, Pages::NAME)?;
             register::<Logs>(con, Logs::NAME)?;
+            scalar::register(con)?;
             Ok(true)
         })();
         ffi::duckdb_disconnect(&mut con);

@@ -1,0 +1,16 @@
+WARC/1.0
+WARC-Date: 2024-01-01T12:00:00Z
+WARC-Type: response
+WARC-Record-ID: <urn:uuid:321f5245-f297-4f68-954c-c6761e8b7b7c>
+WARC-Target-URI: https://example.com/
+WARC-Payload-Digest: sha1:CEKNYMOO5D7DWVBT5CJHNSUNGPSRWNVU
+WARC-Block-Digest: sha1:3FOQ2BFMUCKGQNEX7G5KMGAPF26YWPDU
+Content-Type: application/http; msgtype=response
+Content-Length: 108
+
+HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: 44
+
+<html><body><a href='/a'>a</a></body></html>
+

@@ -36,10 +36,11 @@ test-sql: release
 # The WACZ target is seeded with the test fixtures so mutations start from
 # valid archives. The RSS limit turns runaway allocations into failures, and
 # -timeout reports any single input that takes over 10 seconds.
-FUZZ_TARGETS          := wacz_open lines
+FUZZ_TARGETS          := wacz_open lines record
 FUZZ_SEEDS_wacz_open  := ../tests/data
 FUZZ_FLAGS_wacz_open  := -max_len=1048576 -rss_limit_mb=2048
 FUZZ_SEEDS_lines      := seeds/lines
+FUZZ_SEEDS_record     := seeds/record
 
 fuzz: $(addprefix fuzz-,$(FUZZ_TARGETS))
 

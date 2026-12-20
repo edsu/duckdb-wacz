@@ -1,0 +1,18 @@
+WARC/1.0
+WARC-Type: revisit
+WARC-Record-ID: <urn:uuid:b4ead851-e78c-4443-9f34-f5935b5d3bb6>
+WARC-Target-URI: https://example.com/
+WARC-Date: 2024-01-02T12:00:00Z
+WARC-Profile: http://netpreserve.org/warc/1.0/revisit/identical-payload-digest
+WARC-Refers-To-Target-URI: https://example.com/
+WARC-Refers-To-Date: 2024-01-01T12:00:00Z
+WARC-Payload-Digest: sha1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+WARC-Block-Digest: sha1:F4CYQVV33NASJLRDIL5FC6RHNFR3UIF2
+Content-Type: application/http; msgtype=response
+Content-Length: 44
+
+HTTP/1.1 200 OK
+Content-Type: text/html
+
+
+
