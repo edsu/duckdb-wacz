@@ -1,0 +1,64 @@
+# Publish the web page and the extension repository to GitHub Pages.
+#
+# The repository holds the latest release's builds under a folder for every
+# DuckDB release that can load them. It runs after each release, when the
+# page changes, and weekly, so new DuckDB releases get a folder without a new
+# extension release.
+name: Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['site/**', 'scripts/build_site.py']
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CAPI_VERSION: v1.5.6
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the latest release's builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          if gh release view --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern 'wacz-*.duckdb_extension' --dir dist
+          else
+            echo "No release yet; publishing the page only."
+          fi
+
+      - name: Build site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versions=$(gh api repos/duckdb/duckdb/releases --paginate \
+            --jq '.[] | select(.prerelease | not) | .tag_name')
+          python3 scripts/build_site.py dist _site "$CAPI_VERSION" $versions
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

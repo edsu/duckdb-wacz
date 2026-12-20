@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>duckdb-wacz</title>
+<meta name="description" content="A DuckDB extension for querying WACZ web archives with SQL, locally or over HTTP.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,400;0,600;0,800;1,400&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Archival-box blue-grey for structure, date-stamp violet for timestamps
+     and links, on cool paper. */
+  :root {
+    --paper: #fafbf9;
+    --ink: #1c2932;
+    --muted: #55656f;
+    --box: #5d7283;
+    --box-wash: #e3e8ec;
+    --stamp: #5b3a99;
+    --sans: "Public Sans", system-ui, sans-serif;
+    --mono: "Spline Sans Mono", ui-monospace, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #142029;
+      --ink: #e4e9ed;
+      --muted: #9aa9b3;
+      --box: #8ea3b4;
+      --box-wash: #1f2e39;
+      --stamp: #c0a6ec;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 1.0625rem/1.6 var(--sans);
+  }
+  main { max-width: 46rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
+
+  a { color: var(--stamp); text-underline-offset: 0.2em; }
+  a:focus-visible, pre:focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; }
+
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  .name { font: 500 1rem var(--mono); margin: 0; }
+  h1 {
+    font-weight: 800;
+    font-size: clamp(2rem, 6vw, 3rem);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    margin: 2.5rem 0 1rem;
+    max-width: 16ch;
+  }
+  .lede { font-size: 1.1875rem; max-width: 36em; margin: 0 0 2.5rem; }
+  h2 { font-size: 1.25rem; font-weight: 800; margin: 3.5rem 0 0.75rem; }
+  p { max-width: 38em; }
+
+  code, pre, .cdxj, .row { font-family: var(--mono); font-size: 0.875rem; }
+  :not(pre) > code { background: var(--box-wash); padding: 0.1em 0.3em; border-radius: 3px; }
+  pre {
+    background: var(--box-wash);
+    padding: 1rem 1.125rem;
+    border-radius: 4px;
+    overflow-x: auto;
+    line-height: 1.5;
+    margin: 0 0 1rem;
+  }
+
+  /* The figure: one real index line, then the row DuckDB makes of it. */
+  figure { margin: 0; border: 1.5px solid var(--box); border-radius: 6px; overflow: hidden; }
+  .cdxj {
+    max-width: none;
+    margin: 0;
+    padding: 1rem 1.125rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+  }
+  .cdxj .v { color: var(--ink); }
+  .cdxj .t, .row .t { color: var(--stamp); }
+  .turn {
+    max-width: none;
+    margin: 0;
+    padding: 0.4rem 1.125rem;
+    background: var(--box);
+    color: var(--paper);
+    font: 500 0.875rem var(--mono);
+  }
+  .row { width: 100%; border-collapse: collapse; }
+  .row th, .row td { text-align: left; padding: 0.35rem 1.125rem; vertical-align: top; }
+  .row th { font-weight: 400; color: var(--muted); width: 1%; white-space: nowrap; }
+  .row td { overflow-wrap: anywhere; }
+  .row tr + tr > * { border-top: 1px solid var(--box-wash); }
+  figcaption { font-size: 0.875rem; color: var(--muted); padding: 0.6rem 1.125rem 0.8rem; border-top: 1px solid var(--box-wash); }
+
+  .result { border-collapse: collapse; font: 0.875rem var(--mono); margin: 0 0 1rem; }
+  .result th, .result td { padding: 0.25rem 1.25rem 0.25rem 0; text-align: right; }
+  .result th { font-weight: 500; border-bottom: 1.5px solid var(--box); }
+  .result td:first-child, .result th:first-child { text-align: left; }
+
+  dl { margin: 0; }
+  dt { font: 500 0.9375rem var(--mono); margin-top: 1.1rem; }
+  dd { margin: 0.15rem 0 0; color: var(--muted); max-width: 36em; }
+
+  .note { color: var(--muted); font-size: 0.9375rem; }
+  footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--box-wash); color: var(--muted); font-size: 0.9375rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="name">duckdb-wacz</p>
+    <a href="https://github.com/edsu/duckdb-wacz">Source on GitHub</a>
+  </header>
+
+  <h1>Query web archives with SQL</h1>
+  <p class="lede">A DuckDB extension that reads <a href="https://specs.webrecorder.net/wacz/1.1.1/">WACZ</a> files, on disk or on the web. It works from the index a WACZ already carries, so it can answer questions about a crawl without downloading the whole archive.</p>
+
+  <figure>
+    <p class="cdxj" aria-label="A line from the archive's CDXJ index"><span class="v">org,w3,lists)/archives/public/www-talk</span> <span class="t">20220724180421</span> {"url": "<span class="v">https://lists.w3.org/Archives/Public/www-talk/</span>", "mime": "<span class="v">text/html</span>", "status": "<span class="v">200</span>", "digest": "<span class="v">sha1:HJKPTWY3TVQUMKZWHFLNCPU5T3UPUDIH</span>", "length": "<span class="v">6388</span>", "offset": "<span class="v">0</span>", "filename": "<span class="v">rec-20220724180421540208-115df59e9abc.warc.gz</span>"}</p>
+    <p class="turn">wacz_captures() turns it into a row</p>
+    <table class="row">
+      <tr><th>surt</th><td>org,w3,lists)/archives/public/www-talk</td></tr>
+      <tr><th>ts</th><td class="t">2022-07-24 18:04:21</td></tr>
+      <tr><th>url</th><td>https://lists.w3.org/Archives/Public/www-talk/</td></tr>
+      <tr><th>host</th><td>lists.w3.org</td></tr>
+      <tr><th>status</th><td>200</td></tr>
+      <tr><th>mime</th><td>text/html</td></tr>
+      <tr><th>warc_file</th><td>rec-20220724180421540208-115df59e9abc.warc.gz</td></tr>
+    </table>
+    <figcaption>From Webrecorder's public crawl of the www-talk mailing list archive.</figcaption>
+  </figure>
+
+  <h2>Install</h2>
+  <p>Start DuckDB 1.5.6 or later with <code>-unsigned</code>, then install from this site:</p>
+  <pre tabindex="0"><code>duckdb -unsigned</code></pre>
+  <pre tabindex="0"><code>INSTALL wacz FROM 'https://edsu.github.io/duckdb-wacz';
+LOAD wacz;</code></pre>
+  <p class="note">The extension isn't signed by DuckDB, which is why it needs <code>-unsigned</code>. In Python, connect with <code>duckdb.connect(config={"allow_unsigned_extensions": "true"})</code>. Builds are available for macOS (Apple silicon and Intel), Linux (x86-64 and arm64), and Windows (x86-64).</p>
+
+  <h2>Try it on a public archive</h2>
+  <p>This reads the index of a 55&nbsp;MB WACZ over HTTP range requests, without fetching the archive itself:</p>
+  <pre tabindex="0"><code>SELECT status, count(*) AS n
+FROM wacz_captures('https://webrecorder.github.io/example-webarchive/items/www-talk/archive.wacz')
+GROUP BY status ORDER BY n DESC;</code></pre>
+  <table class="result">
+    <thead><tr><th>status</th><th>n</th></tr></thead>
+    <tbody>
+      <tr><td>200</td><td>7451</td></tr>
+      <tr><td>301</td><td>22</td></tr>
+      <tr><td>302</td><td>21</td></tr>
+      <tr><td>404</td><td>4</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Functions</h2>
+  <p>Each takes a path or URL, a list of them, or a local glob like <code>'crawls/*.wacz'</code>.</p>
+  <dl>
+    <dt>wacz_captures(src)</dt>
+    <dd>One row per index entry: URL, time, status, MIME type, digest, and where the record sits in its WARC.</dd>
+    <dt>wacz_pages(src)</dt>
+    <dd>The pages the crawler was asked to visit, from <code>pages/*.jsonl</code>.</dd>
+    <dt>wacz_logs(src)</dt>
+    <dd>Crawler log lines, with their details as JSON.</dd>
+    <dt>wacz_files(src)</dt>
+    <dd>The files inside the WACZ, with sizes and hashes from its manifest.</dd>
+  </dl>
+  <p>The <a href="https://github.com/edsu/duckdb-wacz#readme">README</a> lists every column and has queries for checking a crawl, such as finding pages that were never captured.</p>
+
+  <footer>
+    The extension is early work; see the <a href="https://github.com/edsu/duckdb-wacz/blob/main/duckdb-wacz-plan.md">plan</a> for what's coming.
+  </footer>
+</main>
+</body>
+</html>

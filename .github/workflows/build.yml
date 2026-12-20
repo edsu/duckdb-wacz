@@ -1,0 +1,145 @@
+# Build and test the extension on every platform. On a version tag (v0.1.0,
+# matching Cargo.toml), also attach the builds to a GitHub release and
+# publish them to the Pages extension repository.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CAPI_VERSION: v1.5.6
+  # The DuckDB CLI the tests run against.
+  DUCKDB_VERSION: v2.0.1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux builds target glibc 2.28 (via cargo-zigbuild) so they load on
+          # older distributions, as DuckDB's own Linux builds do.
+          - { platform: linux_amd64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, glibc: '.2.28', lib: libwacz.so, cli: linux-amd64, test: full }
+          - { platform: linux_arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: '.2.28', lib: libwacz.so, cli: linux-arm64, test: full }
+          - { platform: osx_arm64, os: macos-15, target: aarch64-apple-darwin, lib: libwacz.dylib, cli: osx-arm64, test: full }
+          # Cross-compiled on Apple silicon and not run.
+          - { platform: osx_amd64, os: macos-15, target: x86_64-apple-darwin, lib: libwacz.dylib, test: none }
+          # The SQL test runner is Unix-only; Windows gets a smoke test.
+          - { platform: windows_amd64, os: windows-2022, target: x86_64-pc-windows-msvc, lib: wacz.dll, cli: windows-amd64, test: smoke }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+
+      - name: Install cargo-zigbuild
+        if: matrix.glibc
+        run: |
+          python -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang cargo-zigbuild
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          if [ -n "${{ matrix.glibc }}" ]; then
+            cargo zigbuild --release -p duckdb-wacz --target ${{ matrix.target }}${{ matrix.glibc }}
+          else
+            cargo build --release -p duckdb-wacz --target ${{ matrix.target }}
+          fi
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/duckdb-wacz/Cargo.toml)
+          mkdir -p build/release
+          python scripts/package_extension.py target/${{ matrix.target }}/release/${{ matrix.lib }} \
+            build/release/wacz.duckdb_extension ${{ matrix.platform }} "v$version" "$CAPI_VERSION"
+
+      - name: Install DuckDB CLI
+        if: matrix.test != 'none'
+        run: |
+          mkdir -p "$RUNNER_TEMP/duckdb"
+          cd "$RUNNER_TEMP/duckdb"
+          curl -fsSL -o cli.tar.gz \
+            "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/duckdb-cli-${{ matrix.cli }}.tar.gz"
+          tar xzf cli.tar.gz
+          echo "$RUNNER_TEMP/duckdb" >> "$GITHUB_PATH"
+
+      - name: Rust tests
+        if: matrix.test == 'full'
+        run: cargo test --workspace
+
+      - name: SQL tests
+        if: matrix.test == 'full'
+        run: |
+          duckdb -no-agent -c "INSTALL httpfs"
+          python tests/sql/run.py build/release/wacz.duckdb_extension
+
+      - name: Smoke test
+        if: matrix.test == 'smoke'
+        run: |
+          got=$(duckdb -no-agent -unsigned -batch -list -noheader \
+            -c "LOAD 'build/release/wacz.duckdb_extension'; SELECT count(*) FROM wacz_captures('tests/data/example.wacz');")
+          echo "captures: $got"
+          [ "$(echo "$got" | tr -d '\r')" = "8" ]
+
+      - name: Rename for upload
+        run: mv build/release/wacz.duckdb_extension build/release/wacz-${{ matrix.platform }}.duckdb_extension
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wacz-${{ matrix.platform }}
+          path: build/release/wacz-${{ matrix.platform }}.duckdb_extension
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/duckdb-wacz/Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.duckdb_extension --title "$GITHUB_REF_NAME" --generate-notes
+
+      # Releases made with GITHUB_TOKEN don't trigger other workflows, but a
+      # dispatch does. It runs on main, which the github-pages environment
+      # allows to deploy (a tag ref isn't allowed by default).
+      - name: Publish to Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+

@@ -116,6 +116,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn unreadable_directory_is_an_error() {
         use std::os::unix::fs::PermissionsExt;
         let d = scratch("unreadable");

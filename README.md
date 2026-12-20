@@ -6,7 +6,20 @@ It reads the indexes a WACZ already carries (the CDXJ, page lists, and manifest)
 
 Status: early. See [`duckdb-wacz-plan.md`](duckdb-wacz-plan.md) for the roadmap.
 
-## Build and load
+## Install
+
+Prebuilt extensions for macOS (arm64, x86-64), Linux (x86-64, arm64; glibc 2.28+), and Windows (x86-64) are published at <https://edsu.github.io/duckdb-wacz>. They aren't signed by DuckDB, so start DuckDB (v1.5.6 or later) with `-unsigned`:
+
+```sql
+INSTALL wacz FROM 'https://edsu.github.io/duckdb-wacz';
+LOAD wacz;
+```
+
+In Python, connect with `duckdb.connect(config={"allow_unsigned_extensions": "true"})`.
+
+The same builds are attached to each [GitHub release](https://github.com/edsu/duckdb-wacz/releases) as `wacz-<platform>.duckdb_extension`. To load one directly, rename it to `wacz.duckdb_extension` first: DuckDB takes the extension's name from the file name.
+
+## Build from source
 
 Needs Rust and the DuckDB CLI (v1.5.6 or later; tested on v2.0.1).
 
@@ -150,4 +163,6 @@ SELECT url FROM wacz_captures('b.wacz');
 - `crates/wacz-core`: format handling in plain Rust (ZIP/ZIP64, CDXJ, page lists, logs). No DuckDB dependency; all I/O goes through a `RangeReader` trait.
 - `crates/duckdb-wacz`: the DuckDB adapter, on the stable C API. Implements `RangeReader` over DuckDB's filesystem and registers the table functions.
 - `tests/corpus/make_corpus.py`: regenerates the fixtures in `tests/data` (`make corpus`, needs `uv`).
+- `site/`: the web page at <https://edsu.github.io/duckdb-wacz>. `scripts/build_site.py` adds the extension repository next to it (one folder per DuckDB version, since `INSTALL` looks up `<repo>/<duckdb version>/<platform>/`).
+- `.github/workflows/build.yml`: builds and tests every platform on each push. A `v*` tag matching the Cargo version also creates a release and runs `pages.yml`, which publishes the site. `pages.yml` also runs weekly, to add folders for new DuckDB releases.
 - `tests/sql/*.test`: SQL tests run against the built extension (`make test`). Remote tests use `tests/range_server.py`, which logs every request so tests can assert how many bytes a query fetched.
