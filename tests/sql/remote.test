@@ -10,9 +10,9 @@ SELECT count(*) FROM wacz_captures('${HTTP}/example.wacz');
 8
 
 # example.wacz is ~305 KB, nearly all of it one WARC. Reading the index costs
-# the ZIP tail (64 KiB), the central directory, the manifest, and the index.
+# the ZIP tail (4 KiB), the central directory, the manifest, and the index.
 query
-SELECT count(*) <= 8, sum(bytes) < 80000 FROM read_json_auto('${HTTP_LOG}');
+SELECT count(*) <= 8, sum(bytes) < 10000 FROM read_json_auto('${HTTP_LOG}');
 ----
 true	true
 

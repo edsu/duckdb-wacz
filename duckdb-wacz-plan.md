@@ -96,7 +96,7 @@ Rules:
 - **Caching:** central directories and index blocks keyed by content hash when the manifest provides one.
 - **Transparency:** `wacz_scan_stats()` shows requests and bytes. `EXPLAIN ANALYZE` integration only if the C API allows custom metrics.
 - **Servers without ranges:** httpfs warns and silently downloads the whole file (`auto_fallback_to_full_download`, default true). The extension can't see HTTP status through the stable API, so it doesn't override this; the docs tell users to `SET auto_fallback_to_full_download = false` to make it an error. Covered by `remote_no_ranges.test`.
-- **Measured cost (Milestone 1):** opening a WACZ and scanning its index costs a HEAD, the ZIP tail (up to 64 KiB), the central directory, and a local-header read plus a data read per member scanned. Merging the local-header read into the data read (read header + name + a guessed extra length) would save one request per member.
+- **Measured cost (Milestone 1):** opening a WACZ and scanning its index costs a HEAD, the ZIP tail (4 KiB; up to 64 KiB only for a long ZIP comment), the central directory, and a local-header read plus a data read per member scanned. Merging the local-header read into the data read (read header + name + a guessed extra length) would save one request per member.
 
 ## QA queries that should be easy
 

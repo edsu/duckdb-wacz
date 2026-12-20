@@ -184,24 +184,40 @@ impl Archive {
     }
 }
 
+/// First read at the end of the file. Enough for the end records unless the
+/// archive has a long comment; then the whole possible range is read.
+const SMALL_TAIL: u64 = 4096;
+
+/// Position of an end-of-central-directory record in `tail` whose comment
+/// length reaches exactly to the end of the file.
+fn find_eocd(tail: &[u8]) -> Option<usize> {
+    if tail.len() < EOCD_LEN {
+        return None;
+    }
+    (0..=tail.len() - EOCD_LEN).rev().find(|&i| {
+        tail[i..i + 4] == EOCD_SIG.to_le_bytes() && {
+            let clen = u16::from_le_bytes([tail[i + 20], tail[i + 21]]) as usize;
+            i + EOCD_LEN + clen == tail.len()
+        }
+    })
+}
+
 fn find_directory(r: &dyn RangeReader, size: u64) -> Result<Directory> {
-    let tail_len = size.min((EOCD_LEN + MAX_COMMENT + ZIP64_LOCATOR_LEN) as u64);
-    if (tail_len as usize) < EOCD_LEN {
+    let max_tail = size.min((EOCD_LEN + MAX_COMMENT + ZIP64_LOCATOR_LEN) as u64);
+    if (max_tail as usize) < EOCD_LEN {
         return Err(Error::Zip("file too small to be a ZIP".into()));
     }
-    let tail_start = size - tail_len;
-    let tail = read_vec(r, tail_start, tail_len)?;
-
-    // Scan backward for an EOCD whose comment length reaches exactly to EOF.
-    let pos = (0..=tail.len() - EOCD_LEN)
-        .rev()
-        .find(|&i| {
-            tail[i..i + 4] == EOCD_SIG.to_le_bytes() && {
-                let clen = u16::from_le_bytes([tail[i + 20], tail[i + 21]]) as usize;
-                i + EOCD_LEN + clen == tail.len()
-            }
-        })
-        .ok_or_else(|| Error::Zip("end of central directory not found (not a ZIP, or truncated)".into()))?;
+    let small = max_tail.min(SMALL_TAIL);
+    let mut tail = read_vec(r, size - small, small)?;
+    let mut found = find_eocd(&tail);
+    // Read the rest if the record wasn't found, or a ZIP64 locator before it
+    // may have been cut off.
+    if small < max_tail && found.is_none_or(|p| p < ZIP64_LOCATOR_LEN) {
+        tail = read_vec(r, size - max_tail, max_tail)?;
+        found = find_eocd(&tail);
+    }
+    let pos =
+        found.ok_or_else(|| Error::Zip("end of central directory not found (not a ZIP, or truncated)".into()))?;
 
     let mut c = Cursor::new(&tail[pos..]);
     c.take(4)?;

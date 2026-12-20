@@ -383,6 +383,19 @@ mod tests {
     }
 
     #[test]
+    fn long_zip_comment() {
+        // The end record is past the first 4 KiB read, so the full tail is read.
+        for n in [0usize, 4000, 5000, 0xFFFF] {
+            let mut z = stored_zip(&[("datapackage.json", br#"{"title": "T"}"#)]);
+            let len = z.len();
+            z[len - 2..].copy_from_slice(&(n as u16).to_le_bytes());
+            z.extend(std::iter::repeat_n(b'c', n));
+            let w = Wacz::open(Arc::new(MemReader(z))).unwrap();
+            assert_eq!(w.metadata().unwrap().title.as_deref(), Some("T"), "comment of {n}");
+        }
+    }
+
+    #[test]
     fn metadata_without_manifest() {
         let m = wacz(&[("datapackage-digest.json", b"{}")]).metadata().unwrap();
         assert!(m.has_datapackage_digest);
