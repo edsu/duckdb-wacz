@@ -37,3 +37,14 @@ query
 SELECT count(*) FROM wacz_captures('${HTTP}/example.wacz?token=abc');
 ----
 8
+
+# A URL that 404s is reported by wacz_errors and skipped by ignore_errors.
+query
+SELECT regexp_extract(wacz, '[^/]*$') FROM wacz_errors(['${HTTP}/example.wacz', '${HTTP}/gone.wacz']);
+----
+gone.wacz
+
+query
+SELECT count(*) FROM wacz_captures(['${HTTP}/example.wacz', '${HTTP}/gone.wacz'], ignore_errors := true);
+----
+8

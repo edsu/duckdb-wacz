@@ -80,18 +80,37 @@ impl From<Option<bool>> for Val<'_> {
     }
 }
 
-/// One opened WACZ and the path or URL it came from.
+/// One WACZ and the path or URL it came from.
 pub struct Source {
     pub src: String,
-    pub wacz: Wacz,
-    /// The file under `wacz`, kept to close it when not in use.
-    file: Arc<DuckFile>,
+    /// The opened WACZ, or the error opening it (I/O errors name the path;
+    /// others don't). Only a table with [`Table::KEEPS_FAILED`] ever sees
+    /// an error here.
+    pub opened: Result<Wacz, String>,
+    /// The file under the WACZ, kept to close it when not in use.
+    file: Option<Arc<DuckFile>>,
+}
+
+impl Source {
+    pub fn wacz(&self) -> Result<&Wacz, BoxError> {
+        self.opened.as_ref().map_err(|e| e.clone().into())
+    }
+
+    fn close(&self) {
+        if let Some(f) = &self.file {
+            f.close();
+        }
+    }
 }
 
 pub trait Table: 'static {
     type Row: Send + 'static;
 
     const NAME: &'static str;
+
+    /// Keep WACZs that fail to open, for `rows` to report, instead of
+    /// failing the query. Such a table takes no `ignore_errors` option.
+    const KEEPS_FAILED: bool = false;
 
     fn columns() -> &'static [(&'static str, ColType)];
 
@@ -104,6 +123,9 @@ pub trait Table: 'static {
 
 struct BindData {
     sources: Arc<Vec<Source>>,
+    /// `ignore_errors := true`: skip WACZs that fail to open or whose rows
+    /// can't start (no index). Errors partway through a WACZ still fail.
+    ignore_errors: bool,
 }
 
 /// Shared by every thread scanning one query.
@@ -127,7 +149,7 @@ impl<R> LocalState<R> {
     /// holds at most one handle. Rows already read don't need the file.
     fn finish(&mut self) {
         if let Some((i, _)) = self.current.take() {
-            self.sources[i].file.close();
+            self.sources[i].close();
         }
     }
 }
@@ -151,38 +173,41 @@ const SCAN_THREADS: usize = 8;
 /// first error in source order. `fss` holds one filesystem wrapper per
 /// source: a wrapper records open errors unsynchronized, so threads mustn't
 /// share one.
-fn open_sources(fss: Vec<Arc<FileSystem>>, srcs: Vec<String>) -> Result<Vec<Source>, BoxError> {
-    let open = |i: usize| -> Result<Source, String> {
+fn open_sources(fss: Vec<Arc<FileSystem>>, srcs: Vec<String>, stop_on_error: bool) -> Result<Vec<Source>, BoxError> {
+    let open = |i: usize| -> Source {
         let src = &srcs[i];
-        let file = Arc::new(DuckFile::open_in(fss[i].clone(), src).map_err(|e| e.to_string())?);
-        let wacz = Wacz::open(file.clone()).map_err(|e| format!("{src}: {e}"))?;
-        // Closed until the scan reaches it, so a glob over many files stays
-        // under the open-file limit.
-        file.close();
-        Ok(Source { src: src.clone(), wacz, file })
+        let opened = DuckFile::open_in(fss[i].clone(), src).map_err(|e| e.to_string()).and_then(|file| {
+            let file = Arc::new(file);
+            let wacz = Wacz::open(file.clone()).map_err(|e| e.to_string())?;
+            // Closed until the scan reaches it, so a glob over many files
+            // stays under the open-file limit.
+            file.close();
+            Ok((wacz, file))
+        });
+        match opened {
+            Ok((wacz, file)) => Source { src: src.clone(), opened: Ok(wacz), file: Some(file) },
+            Err(e) => Source { src: src.clone(), opened: Err(e), file: None },
+        }
     };
     let workers = srcs.len().clamp(1, OPEN_THREADS);
-    if workers == 1 {
-        return (0..srcs.len()).map(|i| open(i).map_err(Into::into)).collect();
-    }
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
-    let mut results: Vec<Option<Result<Source, String>>> = (0..srcs.len()).map(|_| None).collect();
-    let done: Vec<Vec<(usize, Result<Source, String>)>> = std::thread::scope(|scope| {
+    let mut results: Vec<Option<Source>> = (0..srcs.len()).map(|_| None).collect();
+    let done: Vec<Vec<(usize, Source)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
                     let mut out = Vec::new();
-                    while !failed.load(Ordering::Relaxed) {
+                    while !(stop_on_error && failed.load(Ordering::Relaxed)) {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         if i >= srcs.len() {
                             break;
                         }
-                        let r = open(i);
-                        if r.is_err() {
+                        let s = open(i);
+                        if s.opened.is_err() {
                             failed.store(true, Ordering::Relaxed);
                         }
-                        out.push((i, r));
+                        out.push((i, s));
                     }
                     out
                 })
@@ -191,16 +216,18 @@ fn open_sources(fss: Vec<Arc<FileSystem>>, srcs: Vec<String>) -> Result<Vec<Sour
         // A panicking worker re-raises here, inside `guarded`.
         handles.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
     });
-    for (i, r) in done.into_iter().flatten() {
-        results[i] = Some(r);
+    for (i, s) in done.into_iter().flatten() {
+        results[i] = Some(s);
     }
-    // After a failure no new sources are taken, but every source before the
-    // failed one was already taken (the counter only goes up) and finishes,
-    // so the first error in source order is among these.
-    if let Some(e) = results.iter().flatten().find_map(|r| r.as_ref().err()) {
-        return Err(e.clone().into());
+    if stop_on_error {
+        // After a failure no new sources are taken, but every source before
+        // the failed one was already taken (the counter only goes up) and
+        // finishes, so the first error in source order is among these.
+        if let Some((src, e)) = results.iter().flatten().find_map(|s| Some((&s.src, s.opened.as_ref().err()?))) {
+            return Err(if e.starts_with("I/O error") { e.clone() } else { format!("{src}: {e}") }.into());
+        }
     }
-    Ok(results.into_iter().map(|r| r.expect("every source opened")).map(Result::unwrap).collect())
+    Ok(results.into_iter().map(|s| s.expect("every source tried")).collect())
 }
 
 unsafe extern "C" fn drop_box<T>(p: *mut c_void) {
@@ -300,6 +327,19 @@ unsafe fn get_sources_param(info: ffi::duckdb_bind_info) -> Result<Vec<String>, 
     }
 }
 
+/// A named BOOLEAN argument; `None` if it wasn't given or is NULL.
+unsafe fn named_bool(info: ffi::duckdb_bind_info, name: &std::ffi::CStr) -> Result<Option<bool>, BoxError> {
+    unsafe {
+        let mut v = ffi::duckdb_bind_get_named_parameter(info, name.as_ptr());
+        if v.is_null() {
+            return Ok(None);
+        }
+        let r = if ffi::duckdb_is_null_value(v) { None } else { Some(ffi::duckdb_get_bool(v)) };
+        ffi::duckdb_destroy_value(&mut v);
+        Ok(r)
+    }
+}
+
 unsafe extern "C" fn bind<T: Table>(info: ffi::duckdb_bind_info) {
     let r = guarded(|| unsafe {
         // Opened at bind, because only bind can reach the client context and
@@ -311,7 +351,11 @@ unsafe extern "C" fn bind<T: Table>(info: ffi::duckdb_bind_info) {
         if !ctx.is_null() {
             ffi::duckdb_destroy_client_context(&mut ctx);
         }
-        let sources = open_sources(fss?, srcs)?;
+        let ignore_errors = !T::KEEPS_FAILED && named_bool(info, c"ignore_errors")?.unwrap_or(false);
+        let mut sources = open_sources(fss?, srcs, !(T::KEEPS_FAILED || ignore_errors))?;
+        if ignore_errors {
+            sources.retain(|s| s.opened.is_ok());
+        }
         for (name, ty) in T::columns() {
             let mut lt = ffi::duckdb_create_logical_type(ty.duckdb_type());
             if matches!(ty, ColType::Json) {
@@ -321,7 +365,7 @@ unsafe extern "C" fn bind<T: Table>(info: ffi::duckdb_bind_info) {
             ffi::duckdb_bind_add_result_column(info, cname.as_ptr(), lt);
             ffi::duckdb_destroy_logical_type(&mut lt);
         }
-        let data = Box::new(BindData { sources: Arc::new(sources) });
+        let data = Box::new(BindData { sources: Arc::new(sources), ignore_errors });
         ffi::duckdb_bind_set_bind_data(info, Box::into_raw(data).cast(), Some(drop_box::<BindData>));
         Ok(())
     });
@@ -363,6 +407,7 @@ unsafe extern "C" fn local_init<T: Table>(info: ffi::duckdb_init_info) {
 /// Fill up to `cap` rows from this thread's sources, taking the next source
 /// from the shared counter whenever the current one runs out.
 fn next_batch<T: Table>(
+    bind: &BindData,
     global: &GlobalState,
     local: &mut LocalState<T::Row>,
     cap: usize,
@@ -371,7 +416,7 @@ fn next_batch<T: Table>(
     let fail = |local: &mut LocalState<T::Row>, i: usize, e: &dyn std::fmt::Display| {
         global.failed.store(true, Ordering::Relaxed);
         let msg = format!("{}: {e}", local.sources[i].src);
-        local.sources[i].file.close();
+        local.sources[i].close();
         local.current = None;
         msg
     };
@@ -384,6 +429,10 @@ fn next_batch<T: Table>(
             let Some(src) = local.sources.get(i) else { break };
             match T::rows(src) {
                 Ok(rows) => local.current = Some((i, rows)),
+                Err(_) if bind.ignore_errors => {
+                    local.sources[i].close();
+                    continue;
+                }
                 Err(e) => return Err(fail(local, i, &e)),
             }
         }
@@ -405,7 +454,7 @@ unsafe extern "C" fn func<T: Table>(info: ffi::duckdb_function_info, output: ffi
         // Each thread has its own local state, used only by that thread.
         let local = &mut *ffi::duckdb_function_get_local_init_data(info).cast::<LocalState<T::Row>>();
         let cap = ffi::duckdb_vector_size() as usize;
-        let batch = next_batch::<T>(global, local, cap)?;
+        let batch = next_batch::<T>(bind, global, local, cap)?;
 
         let columns = T::columns();
         for (out_idx, &col) in global.cols.iter().enumerate() {
@@ -468,6 +517,11 @@ pub unsafe fn register<T: Table>(con: ffi::duckdb_connection, name: &str) -> Res
         let mut any = ffi::duckdb_create_logical_type(ffi::DUCKDB_TYPE_DUCKDB_TYPE_ANY);
         ffi::duckdb_table_function_add_parameter(tf, any);
         ffi::duckdb_destroy_logical_type(&mut any);
+        if !T::KEEPS_FAILED {
+            let mut b = ffi::duckdb_create_logical_type(ffi::DUCKDB_TYPE_DUCKDB_TYPE_BOOLEAN);
+            ffi::duckdb_table_function_add_named_parameter(tf, c"ignore_errors".as_ptr(), b);
+            ffi::duckdb_destroy_logical_type(&mut b);
+        }
         ffi::duckdb_table_function_set_bind(tf, Some(bind::<T>));
         ffi::duckdb_table_function_set_init(tf, Some(init::<T>));
         ffi::duckdb_table_function_set_local_init(tf, Some(local_init::<T>));

@@ -59,7 +59,14 @@ SELECT * FROM wacz_captures('crawls/*.wacz');          -- local paths only for n
 SELECT * FROM wacz_captures(['old/*.wacz', 'new.wacz']);
 ```
 
-Every row's `wacz` column says which WACZ it came from. WACZs are opened several at a time and scanned on DuckDB's threads, one thread per WACZ, so row order across WACZs isn't fixed; use `ORDER BY` when it matters. If any WACZ fails (missing, not a ZIP, no index), the whole query fails with that file's name. Remote globs (`s3://bucket/*.wacz`) aren't supported yet; pass a list of URLs instead.
+Every row's `wacz` column says which WACZ it came from. WACZs are opened several at a time and scanned on DuckDB's threads, one thread per WACZ, so row order across WACZs isn't fixed; use `ORDER BY` when it matters. If any WACZ fails (missing, not a ZIP, no index), the whole query fails with that file's name. Pass `ignore_errors := true` to skip those WACZs instead, and use `wacz_errors` to see which ones they are:
+
+```sql
+SELECT count(*) FROM wacz_captures('crawls/*.wacz', ignore_errors := true);
+SELECT * FROM wacz_errors('crawls/*.wacz');   -- what was skipped, and why
+```
+
+`ignore_errors` covers WACZs that can't be opened, or that lack what the function needs (an index, for `wacz_captures`). A WACZ that turns out to be corrupt partway through, such as a damaged index, still fails the query, so a result never silently includes half a WACZ. Remote globs (`s3://bucket/*.wacz`) aren't supported yet; pass a list of URLs instead.
 
 ### `wacz_captures(src)` (alias `read_wacz`)
 
@@ -97,6 +104,10 @@ One row per WACZ, from its `datapackage.json`: `wacz`, `title`, `description`, `
 ```sql
 SELECT wacz, title, software, created FROM wacz_metadata('crawls/*.wacz') ORDER BY created;
 ```
+
+### `wacz_errors(src)`
+
+One row per WACZ that can't be used: it's missing, isn't a ZIP, has an unreadable manifest, or has no CDXJ index. Columns: `wacz`, `error`. Healthy WACZs give no rows, so it doubles as a quick check of a folder of WACZs. These are the WACZs `ignore_errors := true` skips.
 
 ### `wacz_files(src)`
 

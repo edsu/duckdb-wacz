@@ -323,6 +323,8 @@ ORDER BY url;</code></pre></div>
     <dd>Crawler log lines, with their details as JSON.</dd>
     <dt>wacz_metadata(src)</dt>
     <dd>One row per WACZ: title, the software that made it, when it was created, and the whole manifest as JSON.</dd>
+    <dt>wacz_errors(src)</dt>
+    <dd>The WACZs that can't be read, and why. Every function takes <code>ignore_errors := true</code> to skip them.</dd>
     <dt>wacz_files(src)</dt>
     <dd>The files inside the WACZ, with sizes and hashes from its manifest.</dd>
     <dt>wacz_body(wacz, warc_file, offset, length)</dt>

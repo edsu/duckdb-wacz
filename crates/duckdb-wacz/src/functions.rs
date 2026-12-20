@@ -1,5 +1,5 @@
 //! The table functions: `wacz_metadata`, `wacz_files`, `wacz_captures`,
-//! `wacz_pages`, `wacz_logs`.
+//! `wacz_pages`, `wacz_logs`, `wacz_errors`.
 
 use std::sync::Arc;
 
@@ -9,6 +9,38 @@ use wacz_core::pages::Page;
 use wacz_core::wacz::{FileInfo, Metadata};
 
 use crate::table::{BoxError, ColType::*, ColType, Rows, Source, Table, Val};
+
+/// One row per WACZ that can't be used: it fails to open, or has no index.
+/// These are what `ignore_errors := true` skips.
+pub struct Errors;
+
+impl Table for Errors {
+    type Row = String;
+    const NAME: &'static str = "wacz_errors";
+    const KEEPS_FAILED: bool = true;
+
+    fn columns() -> &'static [(&'static str, ColType)] {
+        &[("wacz", Varchar), ("error", Varchar)]
+    }
+
+    fn rows(source: &Source) -> Result<Rows<String>, BoxError> {
+        let err = match &source.opened {
+            Err(e) => Some(e.clone()),
+            // Starting the index scan reads nothing; it fails only when
+            // there's no index.
+            Ok(w) => w.captures().err().map(|e| e.to_string()),
+        };
+        Ok(Box::new(err.into_iter().map(Ok)))
+    }
+
+    fn value<'a>(s: &'a Source, r: &'a String, col: usize) -> Val<'a> {
+        match col {
+            0 => Val::Str(&s.src),
+            1 => Val::Str(r),
+            _ => Val::Null,
+        }
+    }
+}
 
 /// One row per WACZ, from its `datapackage.json`.
 pub struct Meta;
@@ -36,7 +68,7 @@ impl Table for Meta {
     }
 
     fn rows(source: &Source) -> Result<Rows<Metadata>, BoxError> {
-        Ok(Box::new(std::iter::once(source.wacz.metadata())))
+        Ok(Box::new(std::iter::once(source.wacz()?.metadata())))
     }
 
     fn value<'a>(s: &'a Source, r: &'a Metadata, col: usize) -> Val<'a> {
@@ -82,7 +114,7 @@ impl Table for Files {
     }
 
     fn rows(source: &Source) -> Result<Rows<FileInfo>, BoxError> {
-        Ok(Box::new(source.wacz.files().into_iter().map(Ok)))
+        Ok(Box::new(source.wacz()?.files().into_iter().map(Ok)))
     }
 
     fn value<'a>(s: &'a Source, r: &'a FileInfo, col: usize) -> Val<'a> {
@@ -127,7 +159,7 @@ impl Table for Captures {
     }
 
     fn rows(source: &Source) -> Result<Rows<Capture>, BoxError> {
-        Ok(Box::new(source.wacz.captures()?))
+        Ok(Box::new(source.wacz()?.captures()?))
     }
 
     fn value<'a>(s: &'a Source, r: &'a Capture, col: usize) -> Val<'a> {
@@ -174,7 +206,7 @@ impl Table for Pages {
     }
 
     fn rows(source: &Source) -> Result<Rows<(Arc<str>, Page)>, BoxError> {
-        Ok(Box::new(source.wacz.pages()))
+        Ok(Box::new(source.wacz()?.pages()))
     }
 
     fn value<'a>(s: &'a Source, (list, p): &'a (Arc<str>, Page), col: usize) -> Val<'a> {
@@ -216,7 +248,7 @@ impl Table for Logs {
     }
 
     fn rows(source: &Source) -> Result<Rows<(Arc<str>, LogEntry)>, BoxError> {
-        Ok(Box::new(source.wacz.logs()))
+        Ok(Box::new(source.wacz()?.logs()))
     }
 
     fn value<'a>(s: &'a Source, (file, e): &'a (Arc<str>, LogEntry), col: usize) -> Val<'a> {

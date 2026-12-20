@@ -1,0 +1,74 @@
+# wacz_errors lists the WACZs that can't be used; ignore_errors skips them.
+
+query
+SELECT regexp_extract(wacz, '[^/]*$'), regexp_extract(error, 'Cannot open file|end of central directory not found|no CDXJ index')
+FROM wacz_errors(['${DATA}/example.wacz', '${DATA}/missing.wacz', '${DATA}/pages.jsonl',
+                  '${DATA}/noindex.wacz', '${DATA}/handmade.wacz'])
+ORDER BY 1;
+----
+missing.wacz	Cannot open file
+noindex.wacz	no CDXJ index
+pages.jsonl	end of central directory not found
+
+# Healthy WACZs give no rows.
+query
+SELECT count(*) FROM wacz_errors('${DATA}/*.wacz');
+----
+1
+
+query
+SELECT count(*) FROM wacz_errors(['${DATA}/example.wacz', '${DATA}/handmade.wacz']);
+----
+0
+
+query
+SELECT count(*), count(DISTINCT wacz)
+FROM wacz_captures(['${DATA}/example.wacz', '${DATA}/missing.wacz', '${DATA}/pages.jsonl',
+                    '${DATA}/noindex.wacz', '${DATA}/handmade.wacz'], ignore_errors := true);
+----
+16	2
+
+# Page lists don't need the index, so noindex.wacz still counts here.
+query
+SELECT count(DISTINCT wacz)
+FROM wacz_pages(['${DATA}/example.wacz', '${DATA}/missing.wacz', '${DATA}/noindex.wacz'], ignore_errors := true);
+----
+2
+
+# Every WACZ failing gives an empty result, not an error.
+query
+SELECT count(*) FROM wacz_captures(['${DATA}/missing.wacz', '${DATA}/noindex.wacz'], ignore_errors := true);
+----
+0
+
+query
+SELECT count(*) FROM wacz_metadata(['${DATA}/example.wacz', '${DATA}/missing.wacz'], ignore_errors := true);
+----
+1
+
+# Off by default, and false or NULL leave it off.
+statement error
+SELECT count(*) FROM wacz_files(['${DATA}/example.wacz', '${DATA}/missing.wacz']);
+----
+missing.wacz
+
+statement error
+SELECT count(*) FROM wacz_files(['${DATA}/example.wacz', '${DATA}/missing.wacz'], ignore_errors := false);
+----
+missing.wacz
+
+statement error
+SELECT count(*) FROM wacz_files(['${DATA}/example.wacz', '${DATA}/missing.wacz'], ignore_errors := NULL);
+----
+missing.wacz
+
+statement error
+SELECT count(*) FROM wacz_errors('${DATA}/example.wacz', ignore_errors := true);
+----
+Invalid named parameter "ignore_errors"
+
+# A bad glob is still an error: it isn't about one WACZ.
+statement error
+SELECT count(*) FROM wacz_captures('${DATA}/nothing-*.wacz', ignore_errors := true);
+----
+nothing-*.wacz
