@@ -1,6 +1,6 @@
 [package]
 name = "wacz-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Read WACZ files through a range-reading abstraction"
 license = "MIT"
