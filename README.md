@@ -167,3 +167,7 @@ SELECT url FROM wacz_captures('b.wacz');
 - `site/`: the web page at <https://edsu.github.io/duckdb-wacz>. `scripts/build_site.py` adds the extension repository next to it (one folder per DuckDB version, since `INSTALL` looks up `<repo>/<duckdb version>/<platform>/`).
 - `.github/workflows/build.yml`: builds and tests every platform on each push. A `v*` tag matching the Cargo version also creates a release and runs `pages.yml`, which publishes the site. `pages.yml` also runs weekly, to add folders for new DuckDB releases.
 - `tests/sql/*.test`: SQL tests run against the built extension (`make test`). Remote tests use `tests/range_server.py`, which logs every request so tests can assert how many bytes a query fetched.
+
+## License
+
+MIT; see [LICENSE](LICENSE).
