@@ -6,15 +6,21 @@
 //! says how to read a column from a row; this module handles bind, init,
 //! projection pushdown, chunk writing, and turning errors and panics into
 //! query errors.
+//!
+//! Bind opens the WACZs on several threads. The scan runs on up to
+//! [`SCAN_THREADS`] DuckDB threads: each takes the next WACZ from a shared
+//! counter and streams its rows, so one WACZ is read by one thread at a
+//! time, and a query holds at most one open file per scan thread.
 
 use std::ffi::{CStr, CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use libduckdb_sys as ffi;
 use wacz_core::Wacz;
 
-use crate::fs::DuckFile;
+use crate::fs::{DuckFile, FileSystem};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Rows<R> = Box<dyn Iterator<Item = wacz_core::Result<R>> + Send>;
@@ -100,39 +106,101 @@ struct BindData {
     sources: Arc<Vec<Source>>,
 }
 
-/// Rows from every source, each tagged with its index in `BindData::sources`.
-type TaggedRows<R> = Box<dyn Iterator<Item = Result<(usize, R), String>> + Send>;
-
-struct InitData<R> {
+/// Shared by every thread scanning one query.
+struct GlobalState {
     /// Projected columns, as indices into `Table::columns()`, in output order.
     cols: Vec<usize>,
-    rows: Mutex<Option<TaggedRows<R>>>,
+    /// Index of the next source to hand to a thread.
+    next: AtomicUsize,
+    /// Set when a thread fails, so the others stop taking sources.
+    failed: AtomicBool,
 }
 
-fn tagged_rows<T: Table>(sources: Arc<Vec<Source>>) -> TaggedRows<T::Row> {
-    Box::new((0..sources.len()).flat_map(move |i| {
-        let src = &sources[i];
-        let it: TaggedRows<T::Row> = match T::rows(src) {
-            Ok(rows) => {
-                let name = src.src.clone();
-                let file = src.file.clone();
-                // Close the file once its rows run out, so only the source
-                // being scanned holds a handle. Rows that have already been
-                // read don't need the file.
-                let done = std::iter::once_with(move || {
-                    file.close();
-                    None
+/// One thread's scan: the source it is reading, if any.
+struct LocalState<R> {
+    sources: Arc<Vec<Source>>,
+    current: Option<(usize, Rows<R>)>,
+}
+
+impl<R> LocalState<R> {
+    /// Stop reading the current source and close its file, so a thread
+    /// holds at most one handle. Rows already read don't need the file.
+    fn finish(&mut self) {
+        if let Some((i, _)) = self.current.take() {
+            self.sources[i].file.close();
+        }
+    }
+}
+
+impl<R> Drop for LocalState<R> {
+    // A query that stops early (LIMIT, an error elsewhere) still closes.
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+/// Most WACZs opened at once during bind. Opening is mostly waiting on the
+/// network for remote files.
+const OPEN_THREADS: usize = 16;
+
+/// Most threads scanning one query. Each holds one open file, so this
+/// bounds a query's file handles whatever the core count.
+const SCAN_THREADS: usize = 8;
+
+/// Open every source, several at a time, keeping their order. Fails with the
+/// first error in source order. `fss` holds one filesystem wrapper per
+/// source: a wrapper records open errors unsynchronized, so threads mustn't
+/// share one.
+fn open_sources(fss: Vec<Arc<FileSystem>>, srcs: Vec<String>) -> Result<Vec<Source>, BoxError> {
+    let open = |i: usize| -> Result<Source, String> {
+        let src = &srcs[i];
+        let file = Arc::new(DuckFile::open_in(fss[i].clone(), src).map_err(|e| e.to_string())?);
+        let wacz = Wacz::open(file.clone()).map_err(|e| format!("{src}: {e}"))?;
+        // Closed until the scan reaches it, so a glob over many files stays
+        // under the open-file limit.
+        file.close();
+        Ok(Source { src: src.clone(), wacz, file })
+    };
+    let workers = srcs.len().clamp(1, OPEN_THREADS);
+    if workers == 1 {
+        return (0..srcs.len()).map(|i| open(i).map_err(Into::into)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let mut results: Vec<Option<Result<Source, String>>> = (0..srcs.len()).map(|_| None).collect();
+    let done: Vec<Vec<(usize, Result<Source, String>)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = Vec::new();
+                    while !failed.load(Ordering::Relaxed) {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= srcs.len() {
+                            break;
+                        }
+                        let r = open(i);
+                        if r.is_err() {
+                            failed.store(true, Ordering::Relaxed);
+                        }
+                        out.push((i, r));
+                    }
+                    out
                 })
-                .flatten();
-                Box::new(rows.map(move |r| r.map(|row| (i, row)).map_err(|e| format!("{name}: {e}"))).chain(done))
-            }
-            Err(e) => {
-                src.file.close();
-                Box::new(std::iter::once(Err(format!("{}: {e}", src.src))))
-            }
-        };
-        it
-    }))
+            })
+            .collect();
+        // A panicking worker re-raises here, inside `guarded`.
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    });
+    for (i, r) in done.into_iter().flatten() {
+        results[i] = Some(r);
+    }
+    // After a failure no new sources are taken, but every source before the
+    // failed one was already taken (the counter only goes up) and finishes,
+    // so the first error in source order is among these.
+    if let Some(e) = results.iter().flatten().find_map(|r| r.as_ref().err()) {
+        return Err(e.clone().into());
+    }
+    Ok(results.into_iter().map(|r| r.expect("every source opened")).map(Result::unwrap).collect())
 }
 
 unsafe extern "C" fn drop_box<T>(p: *mut c_void) {
@@ -234,18 +302,16 @@ unsafe fn get_sources_param(info: ffi::duckdb_bind_info) -> Result<Vec<String>, 
 
 unsafe extern "C" fn bind<T: Table>(info: ffi::duckdb_bind_info) {
     let r = guarded(|| unsafe {
-        // Opened one after another at bind, because only bind can reach the
-        // client context and its filesystem. Parallel opening is Phase 2.
-        // Each file is closed once its directory and manifest are read, and
-        // reopened when the scan reaches it, so a glob over many files stays
-        // under the open-file limit.
-        let mut sources = Vec::new();
-        for src in crate::expand::expand(get_sources_param(info)?)? {
-            let file = Arc::new(DuckFile::open(info, &src)?);
-            let wacz = Wacz::open(file.clone()).map_err(|e| format!("{src}: {e}"))?;
-            file.close();
-            sources.push(Source { src, wacz, file });
+        // Opened at bind, because only bind can reach the client context and
+        // its filesystem.
+        let srcs = crate::expand::expand(get_sources_param(info)?)?;
+        let mut ctx: ffi::duckdb_client_context = std::ptr::null_mut();
+        ffi::duckdb_table_function_get_client_context(info, &mut ctx);
+        let fss: Result<Vec<_>, _> = srcs.iter().map(|_| FileSystem::from_context(ctx)).collect();
+        if !ctx.is_null() {
+            ffi::duckdb_destroy_client_context(&mut ctx);
         }
+        let sources = open_sources(fss?, srcs)?;
         for (name, ty) in T::columns() {
             let mut lt = ffi::duckdb_create_logical_type(ty.duckdb_type());
             if matches!(ty, ColType::Json) {
@@ -270,10 +336,9 @@ unsafe extern "C" fn init<T: Table>(info: ffi::duckdb_init_info) {
         let bind = &*ffi::duckdb_init_get_bind_data(info).cast::<BindData>();
         let n = ffi::duckdb_init_get_column_count(info);
         let cols = (0..n).map(|i| ffi::duckdb_init_get_column_index(info, i) as usize).collect();
-        let rows = tagged_rows::<T>(bind.sources.clone());
-        let data = Box::new(InitData::<T::Row> { cols, rows: Mutex::new(Some(rows)) });
-        ffi::duckdb_init_set_init_data(info, Box::into_raw(data).cast(), Some(drop_box::<InitData<T::Row>>));
-        ffi::duckdb_init_set_max_threads(info, 1);
+        let data = Box::new(GlobalState { cols, next: AtomicUsize::new(0), failed: AtomicBool::new(false) });
+        ffi::duckdb_init_set_init_data(info, Box::into_raw(data).cast(), Some(drop_box::<GlobalState>));
+        ffi::duckdb_init_set_max_threads(info, bind.sources.len().clamp(1, SCAN_THREADS) as u64);
         Ok(())
     });
     if let Err(msg) = r {
@@ -282,34 +347,68 @@ unsafe extern "C" fn init<T: Table>(info: ffi::duckdb_init_info) {
     }
 }
 
+unsafe extern "C" fn local_init<T: Table>(info: ffi::duckdb_init_info) {
+    let r = guarded(|| unsafe {
+        let bind = &*ffi::duckdb_init_get_bind_data(info).cast::<BindData>();
+        let data = Box::new(LocalState::<T::Row> { sources: bind.sources.clone(), current: None });
+        ffi::duckdb_init_set_init_data(info, Box::into_raw(data).cast(), Some(drop_box::<LocalState<T::Row>>));
+        Ok(())
+    });
+    if let Err(msg) = r {
+        let c = cstring(&msg);
+        unsafe { ffi::duckdb_init_set_error(info, c.as_ptr()) };
+    }
+}
+
+/// Fill up to `cap` rows from this thread's sources, taking the next source
+/// from the shared counter whenever the current one runs out.
+fn next_batch<T: Table>(
+    global: &GlobalState,
+    local: &mut LocalState<T::Row>,
+    cap: usize,
+) -> Result<Vec<(usize, T::Row)>, String> {
+    let mut batch = Vec::with_capacity(cap);
+    let fail = |local: &mut LocalState<T::Row>, i: usize, e: &dyn std::fmt::Display| {
+        global.failed.store(true, Ordering::Relaxed);
+        let msg = format!("{}: {e}", local.sources[i].src);
+        local.sources[i].file.close();
+        local.current = None;
+        msg
+    };
+    while batch.len() < cap {
+        if local.current.is_none() {
+            if global.failed.load(Ordering::Relaxed) {
+                break;
+            }
+            let i = global.next.fetch_add(1, Ordering::Relaxed);
+            let Some(src) = local.sources.get(i) else { break };
+            match T::rows(src) {
+                Ok(rows) => local.current = Some((i, rows)),
+                Err(e) => return Err(fail(local, i, &e)),
+            }
+        }
+        let (i, rows) = local.current.as_mut().expect("set above");
+        let i = *i;
+        match rows.next() {
+            Some(Ok(row)) => batch.push((i, row)),
+            Some(Err(e)) => return Err(fail(local, i, &e)),
+            None => local.finish(),
+        }
+    }
+    Ok(batch)
+}
+
 unsafe extern "C" fn func<T: Table>(info: ffi::duckdb_function_info, output: ffi::duckdb_data_chunk) {
     let r = guarded(|| unsafe {
         let bind = &*ffi::duckdb_function_get_bind_data(info).cast::<BindData>();
-        let init = &*ffi::duckdb_function_get_init_data(info).cast::<InitData<T::Row>>();
+        let global = &*ffi::duckdb_function_get_init_data(info).cast::<GlobalState>();
+        // Each thread has its own local state, used only by that thread.
+        let local = &mut *ffi::duckdb_function_get_local_init_data(info).cast::<LocalState<T::Row>>();
         let cap = ffi::duckdb_vector_size() as usize;
-
-        let mut batch = Vec::with_capacity(cap);
-        {
-            let mut guard = init.rows.lock().map_err(|_| "scan state poisoned")?;
-            if let Some(rows) = guard.as_mut() {
-                while batch.len() < cap {
-                    match rows.next() {
-                        Some(Ok(r)) => batch.push(r),
-                        Some(Err(e)) => {
-                            *guard = None;
-                            return Err(e.into());
-                        }
-                        None => {
-                            *guard = None;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        let batch = next_batch::<T>(global, local, cap)?;
 
         let columns = T::columns();
-        for (out_idx, &col) in init.cols.iter().enumerate() {
+        for (out_idx, &col) in global.cols.iter().enumerate() {
             let vec = ffi::duckdb_data_chunk_get_vector(output, out_idx as u64);
             // Projection can ask for virtual columns (e.g. rowid); emit NULLs.
             let ty = columns.get(col).map(|c| c.1);
@@ -371,6 +470,7 @@ pub unsafe fn register<T: Table>(con: ffi::duckdb_connection, name: &str) -> Res
         ffi::duckdb_destroy_logical_type(&mut any);
         ffi::duckdb_table_function_set_bind(tf, Some(bind::<T>));
         ffi::duckdb_table_function_set_init(tf, Some(init::<T>));
+        ffi::duckdb_table_function_set_local_init(tf, Some(local_init::<T>));
         ffi::duckdb_table_function_set_function(tf, Some(func::<T>));
         ffi::duckdb_table_function_supports_projection_pushdown(tf, true);
         let rc = ffi::duckdb_register_table_function(con, tf);

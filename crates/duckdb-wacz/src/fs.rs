@@ -42,10 +42,15 @@ impl Drop for Handle {
 
 /// A connection's filesystem, destroyed on drop. It refers to the
 /// connection's filesystem, which outlives any query that uses it.
+///
+/// Not for use from two threads at once: a failed open stores its error on
+/// the wrapper (`CFileSystem::error_data`) without a lock, and reading the
+/// error copies it back out. Each [`DuckFile`] gets its own wrapper and
+/// opens under its own lock; the record functions keep one per thread.
 pub struct FileSystem(ffi::duckdb_file_system);
 
-// SAFETY: DuckDB's filesystem is safe to use from several threads; the
-// wrapper itself is never mutated after creation.
+// SAFETY: moving the wrapper between threads is fine; callers keep each
+// wrapper to one thread at a time (see above).
 unsafe impl Send for FileSystem {}
 unsafe impl Sync for FileSystem {}
 
@@ -91,23 +96,6 @@ unsafe impl Send for DuckFile {}
 unsafe impl Sync for DuckFile {}
 
 impl DuckFile {
-    /// Open `path` for reading through the filesystem of the connection that
-    /// is binding the table function.
-    ///
-    /// # Safety
-    /// `info` must be a live table-function bind info.
-    pub unsafe fn open(info: ffi::duckdb_bind_info, path: &str) -> Result<Self> {
-        unsafe {
-            let mut ctx: ffi::duckdb_client_context = ptr::null_mut();
-            ffi::duckdb_table_function_get_client_context(info, &mut ctx);
-            let fs = FileSystem::from_context(ctx);
-            if !ctx.is_null() {
-                ffi::duckdb_destroy_client_context(&mut ctx);
-            }
-            Self::open_in(fs?, path)
-        }
-    }
-
     /// Open `path` for reading through `fs`.
     pub fn open_in(fs: Arc<FileSystem>, path: &str) -> Result<Self> {
         let cpath = CString::new(path).map_err(|_| Error::Io("path contains NUL".into()))?;

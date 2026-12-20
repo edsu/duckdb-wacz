@@ -4,17 +4,22 @@ Used by the SQL tests to exercise remote reads. Every request is appended to
 the log file as a JSON line with the method, path, range, and bytes sent, so
 tests can assert how much a query fetched.
 
-Usage: python3 tests/range_server.py ROOT PORT LOGFILE [--no-ranges]
+Usage: python3 tests/range_server.py ROOT PORT LOGFILE [--no-ranges] [--delay-ms=N]
+
+--delay-ms adds N milliseconds to every request, to stand in for network
+latency when timing remote queries.
 """
 import json
 import os
 import re
 import socketserver
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT, PORT, LOG = os.path.abspath(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 NO_RANGES = "--no-ranges" in sys.argv
+DELAY = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--delay-ms=")), 0) / 1000
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -38,6 +43,8 @@ class Handler(BaseHTTPRequestHandler):
         self.serve(head=False)
 
     def serve(self, head):
+        if DELAY:
+            time.sleep(DELAY)
         path = self.resolve()
         if path is None:
             self.send_response(404)

@@ -1,8 +1,13 @@
-# Many sources in one query: files are closed after bind and reopened one at
-# a time while scanning, so a glob can match more files than the open-file
+# Many sources in one query: files are closed after bind and reopened while
+# scanning, at most one per scan thread (8 at most) plus one per thread for
+# the record functions, so a glob can match more files than the open-file
 # limit allows.
 
 require fd-limit 64
+
+# A fixed thread count, so open files don't depend on the machine's cores.
+statement ok
+SET threads = 8;
 
 links
 ----
@@ -25,3 +30,28 @@ SELECT count(*), sum(octet_length(wacz_body(wacz, warc_file, warc_offset, warc_l
 FROM wacz_captures('${TMP}/many/*.wacz');
 ----
 1600	60025000
+
+# Scanning on many threads gives the same rows as on one.
+query
+SET threads = 1; SELECT count(*), md5(string_agg(regexp_extract(wacz, '[^/]*$') || url || ts || warc_offset, ',' ORDER BY wacz, url, ts, warc_offset))
+FROM wacz_captures('${TMP}/many/*.wacz');
+----
+1600	60b2bf110ff47f9c4839d19b836174c1
+
+query
+SET threads = 8; SELECT count(*), md5(string_agg(regexp_extract(wacz, '[^/]*$') || url || ts || warc_offset, ',' ORDER BY wacz, url, ts, warc_offset))
+FROM wacz_captures('${TMP}/many/*.wacz');
+----
+1600	60b2bf110ff47f9c4839d19b836174c1
+
+# LIMIT stops the scan early; every thread's file still closes, so the
+# next query isn't short of handles.
+query
+SELECT count(*) FROM (SELECT * FROM wacz_pages('${TMP}/many/*.wacz') LIMIT 3);
+----
+3
+
+query
+SELECT count(*) FROM wacz_files('${TMP}/many/*.wacz');
+----
+1200

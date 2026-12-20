@@ -26,3 +26,36 @@ query
 SELECT count(*) FROM wacz_captures('${DATA}/example.wacz');
 ----
 8
+
+# WACZs are opened on several threads; the error still names the first bad
+# one in the order given.
+statement error
+SELECT count(*) FROM wacz_captures(['${DATA}/example.wacz', '${DATA}/handmade.wacz', '${DATA}/first-missing.wacz',
+  '${DATA}/example.wacz', '${DATA}/second-missing.wacz', '${DATA}/handmade.wacz']);
+----
+first-missing.wacz
+
+# A failure while scanning names its WACZ, whichever thread hit it.
+statement error
+SELECT count(*) FROM wacz_captures(['${DATA}/example.wacz', '${DATA}/noindex.wacz', '${DATA}/handmade.wacz']);
+----
+noindex.wacz: format error: no CDXJ index
+
+# Many opens failing at once: each WACZ has its own filesystem wrapper, so
+# the message names the same file in both places. (With one shared wrapper,
+# DuckDB stored concurrent errors in one unlocked slot, and this named the
+# wrong file nearly every time.)
+statement error
+SELECT count(*) FROM wacz_captures([
+  '${DATA}/m00.wacz', '${DATA}/m01.wacz', '${DATA}/m02.wacz', '${DATA}/m03.wacz', '${DATA}/m04.wacz', '${DATA}/m05.wacz',
+  '${DATA}/m06.wacz', '${DATA}/m07.wacz', '${DATA}/m08.wacz', '${DATA}/m09.wacz', '${DATA}/m10.wacz', '${DATA}/m11.wacz',
+  '${DATA}/m12.wacz', '${DATA}/m13.wacz', '${DATA}/m14.wacz', '${DATA}/m15.wacz', '${DATA}/m16.wacz', '${DATA}/m17.wacz',
+  '${DATA}/m18.wacz', '${DATA}/m19.wacz', '${DATA}/m20.wacz', '${DATA}/m21.wacz', '${DATA}/m22.wacz', '${DATA}/m23.wacz',
+  '${DATA}/m24.wacz', '${DATA}/m25.wacz', '${DATA}/m26.wacz', '${DATA}/m27.wacz', '${DATA}/m28.wacz', '${DATA}/m29.wacz',
+  '${DATA}/m30.wacz', '${DATA}/m31.wacz', '${DATA}/m32.wacz', '${DATA}/m33.wacz', '${DATA}/m34.wacz', '${DATA}/m35.wacz',
+  '${DATA}/m36.wacz', '${DATA}/m37.wacz', '${DATA}/m38.wacz', '${DATA}/m39.wacz', '${DATA}/m40.wacz', '${DATA}/m41.wacz',
+  '${DATA}/m42.wacz', '${DATA}/m43.wacz', '${DATA}/m44.wacz', '${DATA}/m45.wacz', '${DATA}/m46.wacz', '${DATA}/m47.wacz',
+  '${DATA}/m48.wacz', '${DATA}/m49.wacz', '${DATA}/m50.wacz', '${DATA}/m51.wacz', '${DATA}/m52.wacz', '${DATA}/m53.wacz',
+  '${DATA}/m54.wacz', '${DATA}/m55.wacz', '${DATA}/m56.wacz', '${DATA}/m57.wacz', '${DATA}/m58.wacz', '${DATA}/m59.wacz']);
+----
+m00.wacz: Cannot open file "${DATA}/m00.wacz"

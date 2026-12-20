@@ -59,7 +59,7 @@ SELECT * FROM wacz_captures('crawls/*.wacz');          -- local paths only for n
 SELECT * FROM wacz_captures(['old/*.wacz', 'new.wacz']);
 ```
 
-Every row's `wacz` column says which WACZ it came from. If any WACZ fails (missing, not a ZIP, no index), the whole query fails with that file's name. Remote globs (`s3://bucket/*.wacz`) aren't supported yet; pass a list of URLs instead.
+Every row's `wacz` column says which WACZ it came from. WACZs are opened several at a time and scanned on DuckDB's threads, one thread per WACZ, so row order across WACZs isn't fixed; use `ORDER BY` when it matters. If any WACZ fails (missing, not a ZIP, no index), the whole query fails with that file's name. Remote globs (`s3://bucket/*.wacz`) aren't supported yet; pass a list of URLs instead.
 
 ### `wacz_captures(src)` (alias `read_wacz`)
 
