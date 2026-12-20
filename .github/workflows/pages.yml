@@ -33,17 +33,24 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download the latest release's builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          if gh release view --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release download --repo "$GITHUB_REPOSITORY" --pattern 'wacz-*.duckdb_extension' --dir dist
-          else
+          # A deploy replaces the whole site, so any error here must fail the
+          # job: publishing without the builds would break every INSTALL.
+          # Only a repo with no releases at all gets a page-only deploy.
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq length)
+          if [ "$releases" = 0 ]; then
             echo "No release yet; publishing the page only."
+          else
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern 'wacz-*.duckdb_extension' --dir dist
+            ls dist/wacz-*.duckdb_extension
           fi
 
       - name: Build site
@@ -52,13 +59,14 @@ jobs:
         run: |
           versions=$(gh api repos/duckdb/duckdb/releases --paginate \
             --jq '.[] | select(.prerelease | not) | .tag_name')
+          [ -n "$versions" ]
           python3 scripts/build_site.py dist _site "$CAPI_VERSION" $versions
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

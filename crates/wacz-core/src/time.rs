@@ -12,12 +12,20 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+/// Microseconds since the epoch, or `None` for an out-of-range field.
+///
+/// Years are limited to 1..=9999, the four-digit years of ISO 8601 and CDX
+/// timestamps. Without a limit, a year like 2222222111112 in a page list
+/// overflows the arithmetic: a panic in debug builds and a silently wrong
+/// timestamp in release builds.
 fn micros(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64, us: i64) -> Option<i64> {
-    let valid = (1..=12).contains(&mo)
+    let valid = (1..=9999).contains(&y)
+        && (1..=12).contains(&mo)
         && (1..=31).contains(&d)
         && (0..=23).contains(&h)
         && (0..=59).contains(&mi)
-        && (0..=60).contains(&s);
+        && (0..=60).contains(&s)
+        && (0..1_000_000).contains(&us);
     if !valid {
         return None;
     }
@@ -77,6 +85,9 @@ pub fn parse_iso_ts(s: &str) -> Option<i64> {
         let z = z[1..].replace(':', "");
         let hh = num(z.get(0..2)?)?;
         let mm = z.get(2..4).and_then(num).unwrap_or(0);
+        if z.len() > 4 {
+            return None;
+        }
         (c, sign * (hh * 3600 + mm * 60))
     } else {
         (rest, 0)
@@ -92,7 +103,7 @@ pub fn parse_iso_ts(s: &str) -> Option<i64> {
         let digits: String = frac.chars().take(6).collect();
         num(&digits)? * 10i64.pow(6 - digits.len() as u32)
     };
-    micros(y, mo, d, h, mi, sec, us).map(|t| t - offset_secs * 1_000_000)
+    micros(y, mo, d, h, mi, sec, us)?.checked_sub(offset_secs.checked_mul(1_000_000)?)
 }
 
 #[cfg(test)]
@@ -119,5 +130,19 @@ mod tests {
         assert_eq!(parse_iso_ts("2024-01-01T07:00:00-05:00"), Some(T));
         assert_eq!(parse_iso_ts("2024-01-01"), Some(T - 12 * 3600 * 1_000_000));
         assert_eq!(parse_iso_ts("nope"), None);
+    }
+
+    #[test]
+    fn out_of_range_years() {
+        // From a fuzzer crash: the year overflowed the microsecond arithmetic.
+        assert_eq!(parse_iso_ts("2222222111112-01-01T02:22:22Z"), None);
+        assert_eq!(parse_iso_ts("99999999999999999-01-01"), None);
+        assert_eq!(parse_iso_ts("0000-01-01"), None);
+        assert_eq!(parse_cdx_ts("00000101000000"), None);
+        assert!(parse_iso_ts("0001-01-01T00:00:00Z").is_some());
+        assert!(parse_iso_ts("9999-12-31T23:59:59.999999Z").is_some());
+        assert!(parse_iso_ts("9999-12-31T23:59:59-23:59").is_some());
+        // A malformed zone with extra digits is rejected, not misread.
+        assert_eq!(parse_iso_ts("2024-01-01T12:00:00+0100999"), None);
     }
 }

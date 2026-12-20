@@ -39,6 +39,10 @@ def main(assets, out, min_version, *versions):
     shutil.copytree(ROOT / "site", out)
 
     builds = sorted(assets.glob("wacz-*.duckdb_extension")) if assets.is_dir() else []
+    if builds and not keep:
+        # Publishing builds under no version folder would break INSTALL for
+        # everyone, so fail instead.
+        raise SystemExit(f"no DuckDB versions at or above {min_version} in {versions!r}")
     for build in builds:
         platform = build.name.removeprefix("wacz-").removesuffix(".duckdb_extension")
         data = gzip.compress(build.read_bytes(), compresslevel=9, mtime=0)

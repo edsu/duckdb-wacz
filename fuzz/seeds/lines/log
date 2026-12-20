@@ -1,0 +1,1 @@
+{"timestamp": "2024-01-01T12:00:09.000Z", "logLevel": "warn", "context": "pageStatus", "message": "Page Load Timeout", "details": {"page": "https://example.com/never-captured", "seconds": 90}}

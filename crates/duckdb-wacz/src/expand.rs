@@ -22,9 +22,13 @@ fn has_glob(src: &str) -> bool {
     }
 }
 
+/// Replace a leading `~/` (or `~\\` on Windows) with the home directory.
+/// `home_dir` reads `HOME`, falling back to the user profile on Windows,
+/// where `HOME` is usually unset.
 fn expand_home(src: &str) -> String {
-    match (src.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+    let rest = src.strip_prefix("~/").or_else(|| if cfg!(windows) { src.strip_prefix("~\\") } else { None });
+    match (rest, std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
         _ => src.to_string(),
     }
 }
@@ -78,6 +82,14 @@ mod tests {
         assert!(!has_glob("crawl.wacz"));
         assert!(!has_glob("https://e.com/c.wacz?sig=abc"));
         assert!(has_glob("s3://bucket/*.wacz"));
+    }
+
+    #[test]
+    fn expands_home() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(expand_home("~/c/*.wacz"), home.join("c/*.wacz").to_string_lossy());
+        assert_eq!(expand_home("a/~/b"), "a/~/b");
+        assert_eq!(expand_home("~user/x"), "~user/x");
     }
 
     #[test]

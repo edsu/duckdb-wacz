@@ -40,9 +40,11 @@ jobs:
           # The SQL test runner is Unix-only; Windows gets a smoke test.
           - { platform: windows_amd64, os: windows-2022, target: x86_64-pc-windows-msvc, lib: wacz.dll, cli: windows-amd64, test: smoke }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -55,7 +57,7 @@ jobs:
         if: matrix.glibc
         run: |
           python -m venv "$RUNNER_TEMP/zig"
-          "$RUNNER_TEMP/zig/bin/pip" install ziglang cargo-zigbuild
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1 cargo-zigbuild==0.25.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
 
       - name: Build
@@ -101,7 +103,7 @@ jobs:
       - name: Rename for upload
         run: mv build/release/wacz.duckdb_extension build/release/wacz-${{ matrix.platform }}.duckdb_extension
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wacz-${{ matrix.platform }}
           path: build/release/wacz-${{ matrix.platform }}.duckdb_extension
@@ -115,7 +117,9 @@ jobs:
       contents: write
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check tag matches Cargo.toml
         run: |
@@ -125,7 +129,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
