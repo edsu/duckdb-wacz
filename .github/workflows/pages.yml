@@ -1,16 +1,15 @@
 # Publish the web page and the extension repository to GitHub Pages.
 #
 # The repository holds the latest release's builds under a folder for every
-# DuckDB release that can load them. It runs after each release, when the
-# page changes, and weekly, so new DuckDB releases get a folder without a new
-# extension release.
+# DuckDB release that can load them. It runs after each release (dispatched
+# by build.yml) and weekly, so new DuckDB releases get a folder without a new
+# extension release. It never deploys without builds: before the first
+# release it does nothing, and changes to the page go out with the next
+# release.
 name: Pages
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['site/**', 'scripts/build_site.py']
   schedule:
     - cron: '17 6 * * 1'
 
@@ -38,22 +37,25 @@ jobs:
           persist-credentials: false
 
       - name: Download the latest release's builds
+        id: builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
           # A deploy replaces the whole site, so any error here must fail the
           # job: publishing without the builds would break every INSTALL.
-          # Only a repo with no releases at all gets a page-only deploy.
           releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq length)
           if [ "$releases" = 0 ]; then
-            echo "No release yet; publishing the page only."
+            echo "No release yet; nothing to publish."
+            echo "found=false" >> "$GITHUB_OUTPUT"
           else
             gh release download --repo "$GITHUB_REPOSITORY" --pattern 'wacz-*.duckdb_extension' --dir dist
             ls dist/wacz-*.duckdb_extension
+            echo "found=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build site
+        if: steps.builds.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -63,10 +65,13 @@ jobs:
           python3 scripts/build_site.py dist _site "$CAPI_VERSION" $versions
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        if: steps.builds.outputs.found == 'true'
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.builds.outputs.found == 'true'
         with:
           path: _site
 
       - id: deployment
+        if: steps.builds.outputs.found == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

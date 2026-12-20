@@ -9,6 +9,7 @@ Usage: python3 tests/range_server.py ROOT PORT LOGFILE [--no-ranges]
 import json
 import os
 import re
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -78,4 +79,14 @@ class Handler(BaseHTTPRequestHandler):
         self.record(rng, sent)
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind looks up the host's name with
+        # socket.getfqdn, before the socket listens. On GitHub's macOS
+        # runners that reverse lookup of 127.0.0.1 can hang for more than 30
+        # seconds, refusing connections all the while. The name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(("127.0.0.1", PORT), Handler).serve_forever()

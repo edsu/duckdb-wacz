@@ -62,7 +62,7 @@ class Server:
         if no_ranges:
             args.append("--no-ranges")
         self.proc = subprocess.Popen(args)
-        # A cold CI runner can take several seconds to start Python.
+        # Generous, for slow CI runners; fail fast if the server dies.
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
