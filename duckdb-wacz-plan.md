@@ -189,7 +189,17 @@ Findings:
 - **Files are closed after bind and reopened during the scan.** Bind reads each WACZ's central directory and manifest, then closes the file. The scan reopens it when it reaches that WACZ and closes it when its rows run out, so a glob over thousands of files holds one handle at a time. Reopening needs no bind info: the filesystem wrapper from `duckdb_client_context_get_file_system` refers to the connection's filesystem and stays valid. Over httpfs, reopening costs no extra request, because the file's metadata is cached.
 - **A local path with glob characters that names an existing file is read as that file.** `crawl [1].wacz` would otherwise be a pattern matching `crawl 1.wacz`. Errors while reading directories during glob expansion fail the query instead of silently dropping files.
 
-Not yet: parallel scan, `wacz_metadata`, remote globs, multi-WACZ manifests.
+Not yet: parallel scan, remote globs, multi-WACZ manifests.
+
+### Next (decided 2026-12-20)
+
+The phases below are the long-term map; the near-term order cuts across them:
+
+1. `wacz_metadata`, finishing Phase 1 (done).
+2. A first version of record content from Phase 4: `wacz_http_headers`, `wacz_warc_headers`, `wacz_header`, `wacz_body`. One record per call, a body size cap, chunked and gzip decoding. Batching reads per chunk, revisit resolution, and other encodings come later. Feasible on the stable API: `duckdb_scalar_function_get_client_context` (scalar bind) is in v1.5.6.
+3. Parallel opening and scanning of many WACZs from Phase 2, and `ignore_errors`.
+
+Phase 3 (pruning on the v2 API) waits until index size is the bottleneck.
 
 ### Phase 0: spike, schema, corpus (1–2 weeks, overlaps Milestone 1)
 
@@ -206,7 +216,7 @@ Not yet: parallel scan, `wacz_metadata`, remote globs, multi-WACZ manifests.
 
 ### Phase 1: index-only core (rest of it)
 
-- [ ] `wacz_metadata`
+- [x] `wacz_metadata` (done 2026-12-20; columns for the spec's fields plus the whole manifest as JSON)
 - [x] Extra page lists (`pages/extraPages.jsonl`) with `list` column
 
 ### Phase 2: collections (~2–3 weeks)

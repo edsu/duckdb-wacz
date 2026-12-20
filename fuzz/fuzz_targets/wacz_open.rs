@@ -17,6 +17,7 @@ const CAP: usize = 100_000;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(w) = Wacz::open(Arc::new(MemReader(data.to_vec()))) else { return };
+    let _ = w.metadata();
     let _ = w.files();
     if let Ok(caps) = w.captures() {
         caps.take(CAP).for_each(drop);

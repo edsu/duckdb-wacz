@@ -1,13 +1,64 @@
-//! The table functions: `wacz_files`, `wacz_captures`, `wacz_pages`, `wacz_logs`.
+//! The table functions: `wacz_metadata`, `wacz_files`, `wacz_captures`,
+//! `wacz_pages`, `wacz_logs`.
 
 use std::sync::Arc;
 
 use wacz_core::cdxj::Capture;
 use wacz_core::logs::LogEntry;
 use wacz_core::pages::Page;
-use wacz_core::wacz::FileInfo;
+use wacz_core::wacz::{FileInfo, Metadata};
 
 use crate::table::{BoxError, ColType::*, ColType, Rows, Source, Table, Val};
+
+/// One row per WACZ, from its `datapackage.json`.
+pub struct Meta;
+
+impl Table for Meta {
+    type Row = Metadata;
+    const NAME: &'static str = "wacz_metadata";
+
+    fn columns() -> &'static [(&'static str, ColType)] {
+        &[
+            ("wacz", Varchar),
+            ("title", Varchar),
+            ("description", Varchar),
+            ("created", Timestamp),
+            ("modified", Timestamp),
+            ("software", Varchar),
+            ("wacz_version", Varchar),
+            ("main_page_url", Varchar),
+            ("main_page_date", Timestamp),
+            ("profile", Varchar),
+            ("resources", Integer),
+            ("has_datapackage_digest", Boolean),
+            ("datapackage", Json),
+        ]
+    }
+
+    fn rows(source: &Source) -> Result<Rows<Metadata>, BoxError> {
+        Ok(Box::new(std::iter::once(source.wacz.metadata())))
+    }
+
+    fn value<'a>(s: &'a Source, r: &'a Metadata, col: usize) -> Val<'a> {
+        let ts = |t: Option<i64>| t.map_or(Val::Null, Val::Ts);
+        match col {
+            0 => Val::Str(&s.src),
+            1 => r.title.as_deref().into(),
+            2 => r.description.as_deref().into(),
+            3 => ts(r.created),
+            4 => ts(r.modified),
+            5 => r.software.as_deref().into(),
+            6 => r.wacz_version.as_deref().into(),
+            7 => r.main_page_url.as_deref().into(),
+            8 => ts(r.main_page_date),
+            9 => r.profile.as_deref().into(),
+            10 => r.resources.map(|n| n.min(i32::MAX as usize) as i32).into(),
+            11 => Val::Bool(r.has_datapackage_digest),
+            12 => r.datapackage.as_deref().into(),
+            _ => Val::Null,
+        }
+    }
+}
 
 /// One row per ZIP member, joined to `datapackage.json`.
 pub struct Files;

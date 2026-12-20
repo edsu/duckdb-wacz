@@ -44,9 +44,43 @@ struct Resource {
     bytes: Option<u64>,
 }
 
+/// The WACZ's own description, from `datapackage.json`.
+#[derive(Debug, Clone, Default)]
+pub struct Metadata {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// Microseconds since the epoch; `None` if missing or unparsable (the raw
+    /// value is still in `datapackage`).
+    pub created: Option<i64>,
+    pub modified: Option<i64>,
+    pub software: Option<String>,
+    pub wacz_version: Option<String>,
+    pub main_page_url: Option<String>,
+    pub main_page_date: Option<i64>,
+    pub profile: Option<String>,
+    /// Number of entries in `resources`; `None` without a manifest.
+    pub resources: Option<usize>,
+    /// Whether `datapackage-digest.json` (hash and optional signature of the
+    /// manifest) is present. Its contents aren't checked.
+    pub has_datapackage_digest: bool,
+    /// The whole manifest, re-serialized; `None` without one.
+    pub datapackage: Option<String>,
+}
+
 pub struct Wacz {
     archive: Arc<Archive>,
     resources: HashMap<String, Resource>,
+}
+
+/// Parse `datapackage.json`, if the archive has one.
+fn read_manifest(archive: &Archive) -> Result<Option<Value>> {
+    let Some(e) = archive.find("datapackage.json") else {
+        return Ok(None);
+    };
+    let bytes = archive.read_member(e, MAX_DATAPACKAGE)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| Error::Format(format!("datapackage.json: {e}")))
 }
 
 impl Wacz {
@@ -54,10 +88,9 @@ impl Wacz {
     pub fn open(reader: Arc<dyn RangeReader>) -> Result<Self> {
         let archive = Arc::new(Archive::open(reader)?);
         let mut resources = HashMap::new();
-        if let Some(e) = archive.find("datapackage.json") {
-            let bytes = archive.read_member(e, MAX_DATAPACKAGE)?;
-            let dp: Value = serde_json::from_slice(&bytes)
-                .map_err(|e| Error::Format(format!("datapackage.json: {e}")))?;
+        // The parsed manifest can be large, and a query keeps every `Wacz`
+        // open until it ends, so only the small resource map is kept.
+        if let Some(dp) = read_manifest(&archive)? {
             for r in dp.get("resources").and_then(Value::as_array).into_iter().flatten() {
                 if let Some(path) = r.get("path").and_then(Value::as_str) {
                     resources.insert(
@@ -71,6 +104,32 @@ impl Wacz {
             }
         }
         Ok(Wacz { archive, resources })
+    }
+
+    /// The WACZ's description from `datapackage.json`, read again from the
+    /// archive. Fields that are missing or of the wrong type are `None`.
+    pub fn metadata(&self) -> Result<Metadata> {
+        let has_datapackage_digest = self.archive.find("datapackage-digest.json").is_some();
+        let Some(dp) = read_manifest(&self.archive)? else {
+            return Ok(Metadata { has_datapackage_digest, ..Metadata::default() });
+        };
+        let text = |k: &str| dp.get(k).and_then(Value::as_str).map(str::to_string);
+        let time = |k: &str| dp.get(k).and_then(Value::as_str).and_then(crate::time::parse_iso_ts);
+        Ok(Metadata {
+            title: text("title"),
+            description: text("description"),
+            created: time("created"),
+            modified: time("modified"),
+            software: text("software"),
+            wacz_version: text("wacz_version"),
+            // The spec and py-wacz spell it mainPageURL.
+            main_page_url: text("mainPageURL").or_else(|| text("mainPageUrl")),
+            main_page_date: time("mainPageDate"),
+            profile: text("profile"),
+            resources: Some(dp.get("resources").and_then(Value::as_array).map_or(0, Vec::len)),
+            has_datapackage_digest,
+            datapackage: Some(dp.to_string()),
+        })
     }
 
     pub fn archive(&self) -> &Archive {
@@ -317,6 +376,35 @@ mod tests {
         let mut l = Lines::new(archive, entries);
         l.max_line = max_line;
         l.map(|r| r.map(|(_, line)| line)).collect()
+    }
+
+    fn wacz(members: &[(&str, &[u8])]) -> Wacz {
+        Wacz::open(Arc::new(MemReader(stored_zip(members)))).unwrap()
+    }
+
+    #[test]
+    fn metadata_without_manifest() {
+        let m = wacz(&[("datapackage-digest.json", b"{}")]).metadata().unwrap();
+        assert!(m.has_datapackage_digest);
+        assert!(m.datapackage.is_none() && m.resources.is_none() && m.title.is_none());
+    }
+
+    #[test]
+    fn metadata_fields() {
+        let dp = br#"{"title": "T", "created": "2024-01-01T12:00:00Z", "modified": "yesterday",
+            "mainPageURL": "https://example.com/", "mainPageDate": "2024-01-01T12:00:00Z",
+            "software": 5, "resources": [{"path": "a"}, {"path": "b"}]}"#;
+        let m = wacz(&[("datapackage.json", dp)]).metadata().unwrap();
+        assert_eq!(m.title.as_deref(), Some("T"));
+        assert_eq!(m.created, Some(1_704_110_400_000_000));
+        assert_eq!(m.main_page_date, m.created);
+        assert_eq!(m.main_page_url.as_deref(), Some("https://example.com/"));
+        // Unparsable dates and wrongly typed fields are None, not errors.
+        assert_eq!(m.modified, None);
+        assert_eq!(m.software, None);
+        assert_eq!(m.resources, Some(2));
+        assert!(!m.has_datapackage_digest);
+        assert!(m.datapackage.unwrap().contains("\"yesterday\""));
     }
 
     #[test]

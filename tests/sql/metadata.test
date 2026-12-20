@@ -1,0 +1,32 @@
+# wacz_metadata: one row per WACZ, from datapackage.json
+
+query
+SELECT title, created, software, wacz_version, profile, resources, has_datapackage_digest
+FROM wacz_metadata('${DATA}/handmade.wacz');
+----
+Handmade	NULL	make_corpus.py	1.1.1	data-package	5	false
+
+# py-wacz writes datapackage-digest.json and a created date.
+query
+SELECT title, created IS NOT NULL, software LIKE 'py-wacz %', has_datapackage_digest
+FROM wacz_metadata('${DATA}/example.wacz');
+----
+Example	true	true	true
+
+# The whole manifest is there as JSON, for fields without their own column.
+query
+SELECT typeof(datapackage), datapackage->>'wacz_version', json_array_length(datapackage->'resources')
+FROM wacz_metadata('${DATA}/handmade.wacz');
+----
+JSON	1.1.1	5
+
+# Missing fields are NULL; there's still one row.
+query
+SELECT title, software, resources FROM wacz_metadata('${DATA}/noindex.wacz');
+----
+NULL	NULL	0
+
+query
+SELECT count(*), count(DISTINCT wacz) FROM wacz_metadata('${DATA}/*.wacz');
+----
+3	3

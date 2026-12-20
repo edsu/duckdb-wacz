@@ -13,7 +13,7 @@ use std::ptr;
 
 use libduckdb_sys as ffi;
 
-use functions::{Captures, Files, Logs, Pages};
+use functions::{Captures, Files, Logs, Meta, Pages};
 use table::{Table, register};
 
 /// Lowest C API version we need: client context and filesystem access became
@@ -35,6 +35,7 @@ unsafe fn init(info: ffi::duckdb_extension_info, access: *const ffi::duckdb_exte
             return Err("could not connect to database".into());
         }
         let result = (|| {
+            register::<Meta>(con, Meta::NAME)?;
             register::<Files>(con, Files::NAME)?;
             register::<Captures>(con, Captures::NAME)?;
             register::<Captures>(con, "read_wacz")?;

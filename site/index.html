@@ -170,7 +170,7 @@
     <a href="https://github.com/edsu/duckdb-wacz">Source on GitHub</a>
   </header>
 
-  <h1>Query web archives with SQL</h1>
+  <h1>duckdb-wacz</h1>
   <p class="lede">A DuckDB extension that reads <a href="https://specs.webrecorder.net/wacz/1.1.1/">WACZ</a> files, on disk or on the web. It works from the index a WACZ already carries, so it can answer questions about a crawl without downloading the whole archive.</p>
   <p>It's for people who build and look after web archives:</p>
   <ul class="uses">
@@ -284,6 +284,8 @@ SELECT url FROM wacz_captures('b.wacz');</code></pre></div>
     <dd>The pages the crawler was asked to visit, from <code>pages/*.jsonl</code>.</dd>
     <dt>wacz_logs(src)</dt>
     <dd>Crawler log lines, with their details as JSON.</dd>
+    <dt>wacz_metadata(src)</dt>
+    <dd>One row per WACZ: title, the software that made it, when it was created, and the whole manifest as JSON.</dd>
     <dt>wacz_files(src)</dt>
     <dd>The files inside the WACZ, with sizes and hashes from its manifest.</dd>
   </dl>

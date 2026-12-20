@@ -90,6 +90,14 @@ Extracted page text isn't exposed, but it is still read: it sits inline in the p
 
 One row per line of each file under `logs/` (Browsertrix crawl logs). Columns: `wacz`, `file`, `ts`, `level`, `context`, `message`, `page` (from `details.page` or `details.url`), and `details` as JSON, so `details->>'workerid'` works. Lines that aren't JSON come through with only `message` set. WACZs without logs give zero rows.
 
+### `wacz_metadata(src)`
+
+One row per WACZ, from its `datapackage.json`: `wacz`, `title`, `description`, `created`, `modified` (TIMESTAMP), `software`, `wacz_version`, `main_page_url`, `main_page_date`, `profile`, `resources` (how many files the manifest lists), `has_datapackage_digest` (whether `datapackage-digest.json` is present; it isn't checked), and `datapackage`, the whole manifest as JSON. Missing or unparsable fields are NULL, and a WACZ without a manifest still gets a row.
+
+```sql
+SELECT wacz, title, software, created FROM wacz_metadata('crawls/*.wacz') ORDER BY created;
+```
+
 ### `wacz_files(src)`
 
 One row per ZIP member, joined to `datapackage.json`. Columns: `wacz`, `path`, `method` (`stored`/`deflate`), `compressed_size`, `size`, `crc32`, `local_header_offset`, `hash`, `manifest_bytes`.
