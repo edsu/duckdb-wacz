@@ -21,12 +21,21 @@ A small subset of sqllogictest syntax:
 
     reset http-log            clear the request log; ${HTTP_LOG} is its path
 
+    require fd-limit N        run duckdb with at most N open files
+
+    links
+    ----
+    target<TAB>name<TAB>count  symlink ${DATA}/target as ${TMP}/name; with a
+                              count, make that many, with {i} in the name
+
 Blocks are separated by blank lines. `statement ok` blocks run as setup for
 every later block in the same file. ${DATA} is the fixture directory.
 
 Usage: python3 tests/sql/run.py path/to/wacz.duckdb_extension [test files...]
 """
 import os
+import resource
+import shutil
 import socket
 import subprocess
 import sys
@@ -83,12 +92,30 @@ def parse(text):
     return blocks
 
 
-def run_sql(ext, setup, sql, needs_http):
+def limit_fds(n):
+    def f():
+        _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (n, hard))
+    return f
+
+
+def make_links(tmp, lines):
+    for line in lines:
+        target, name, *count = line.split("\t")
+        names = [name.replace("{i}", str(i)) for i in range(int(count[0]))] if count else [name]
+        for n in names:
+            dest = Path(tmp) / n
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.symlink_to(DATA / target)
+
+
+def run_sql(ext, setup, sql, needs_http, fd_limit=None):
     preamble = (["LOAD httpfs;"] if needs_http else []) + [f"LOAD '{ext}';"]
     script = "\n".join(preamble + setup + [sql]) + "\n"
     p = subprocess.run(
         [DUCKDB, "-no-agent", "-unsigned", "-batch", "-list", "-noheader", "-separator", "\t", "-nullvalue", "NULL"],
         input=script, capture_output=True, text=True,
+        preexec_fn=limit_fds(fd_limit) if fd_limit else None,
     )
     return p.returncode, p.stdout, p.stderr
 
@@ -96,7 +123,9 @@ def run_sql(ext, setup, sql, needs_http):
 def run_file(ext, path):
     text = path.read_text()
     server = None
-    subs = {"${DATA}": str(DATA)}
+    tmp = tempfile.mkdtemp()
+    fd_limit = None
+    subs = {"${DATA}": str(DATA), "${TMP}": tmp}
     setup, failures = [], 0
     try:
         for head, sql, expected in parse(text):
@@ -110,12 +139,18 @@ def run_file(ext, path):
                 subs["${HTTP}"] = f"http://127.0.0.1:{server.port}"
                 subs["${HTTP_LOG}"] = str(server.log)
                 continue
+            if head.startswith("require fd-limit "):
+                fd_limit = int(head.split()[-1])
+                continue
+            if head == "links":
+                make_links(tmp, expected)
+                continue
             if head == "reset http-log":
                 server.log.write_text("")
                 continue
 
             sql = sub(sql)
-            code, out, err = run_sql(ext, setup, sql, server is not None)
+            code, out, err = run_sql(ext, setup, sql, server is not None, fd_limit)
             where = f"{path.name}: {sql.splitlines()[0][:70]}"
             if head == "statement ok":
                 if code != 0 or err.strip():
@@ -147,6 +182,7 @@ def run_file(ext, path):
     finally:
         if server:
             server.stop()
+        shutil.rmtree(tmp, ignore_errors=True)
     return failures
 
 

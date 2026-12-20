@@ -1,0 +1,19 @@
+# Many sources in one query: files are closed after bind and reopened one at
+# a time while scanning, so a glob can match more files than the open-file
+# limit allows.
+
+require fd-limit 64
+
+links
+----
+handmade.wacz	many/h{i}.wacz	200
+
+query
+SELECT count(DISTINCT wacz), count(*) FROM wacz_captures('${TMP}/many/*.wacz');
+----
+200	1600
+
+query
+SELECT count(*) FROM wacz_logs('${TMP}/many/*.wacz');
+----
+1000

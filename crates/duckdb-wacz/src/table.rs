@@ -78,6 +78,8 @@ impl From<Option<bool>> for Val<'_> {
 pub struct Source {
     pub src: String,
     pub wacz: Wacz,
+    /// The file under `wacz`, kept to close it when not in use.
+    file: Arc<DuckFile>,
 }
 
 pub trait Table: 'static {
@@ -113,9 +115,21 @@ fn tagged_rows<T: Table>(sources: Arc<Vec<Source>>) -> TaggedRows<T::Row> {
         let it: TaggedRows<T::Row> = match T::rows(src) {
             Ok(rows) => {
                 let name = src.src.clone();
-                Box::new(rows.map(move |r| r.map(|row| (i, row)).map_err(|e| format!("{name}: {e}"))))
+                let file = src.file.clone();
+                // Close the file once its rows run out, so only the source
+                // being scanned holds a handle. Rows that have already been
+                // read don't need the file.
+                let done = std::iter::once_with(move || {
+                    file.close();
+                    None
+                })
+                .flatten();
+                Box::new(rows.map(move |r| r.map(|row| (i, row)).map_err(|e| format!("{name}: {e}"))).chain(done))
             }
-            Err(e) => Box::new(std::iter::once(Err(format!("{}: {e}", src.src)))),
+            Err(e) => {
+                src.file.close();
+                Box::new(std::iter::once(Err(format!("{}: {e}", src.src))))
+            }
         };
         it
     }))
@@ -222,11 +236,15 @@ unsafe extern "C" fn bind<T: Table>(info: ffi::duckdb_bind_info) {
     let r = guarded(|| unsafe {
         // Opened one after another at bind, because only bind can reach the
         // client context and its filesystem. Parallel opening is Phase 2.
+        // Each file is closed once its directory and manifest are read, and
+        // reopened when the scan reaches it, so a glob over many files stays
+        // under the open-file limit.
         let mut sources = Vec::new();
         for src in crate::expand::expand(get_sources_param(info)?)? {
-            let file = DuckFile::open(info, &src)?;
-            let wacz = Wacz::open(Arc::new(file)).map_err(|e| format!("{src}: {e}"))?;
-            sources.push(Source { src, wacz });
+            let file = Arc::new(DuckFile::open(info, &src)?);
+            let wacz = Wacz::open(file.clone()).map_err(|e| format!("{src}: {e}"))?;
+            file.close();
+            sources.push(Source { src, wacz, file });
         }
         for (name, ty) in T::columns() {
             let mut lt = ffi::duckdb_create_logical_type(ty.duckdb_type());

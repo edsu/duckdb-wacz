@@ -186,6 +186,8 @@ Findings:
 - **Page text can't be skipped.** It's inline in deflated JSONL, so `wacz_pages` reads it even though it doesn't output it. On one public crawl the page lists were 24 MB against a 0.7 MB index. Only a format change (or caching) can help; documented in the README.
 - **One bad WACZ fails a multi-WACZ query.** Intentional for now (loud beats silently partial); an `ignore_errors` option is a candidate.
 - **WACZs are opened one after another at bind,** because only bind can reach the client context and filesystem in the stable API (there's no init-time equivalent). Each costs a HEAD plus two or three reads, so large remote collections bind slowly. Opening could be parallelized inside bind with threads, since file handles are independent.
+- **Files are closed after bind and reopened during the scan.** Bind reads each WACZ's central directory and manifest, then closes the file. The scan reopens it when it reaches that WACZ and closes it when its rows run out, so a glob over thousands of files holds one handle at a time. Reopening needs no bind info: the filesystem wrapper from `duckdb_client_context_get_file_system` refers to the connection's filesystem and stays valid. Over httpfs, reopening costs no extra request, because the file's metadata is cached.
+- **A local path with glob characters that names an existing file is read as that file.** `crawl [1].wacz` would otherwise be a pattern matching `crawl 1.wacz`. Errors while reading directories during glob expansion fail the query instead of silently dropping files.
 
 Not yet: parallel scan, `wacz_metadata`, remote globs, multi-WACZ manifests.
 

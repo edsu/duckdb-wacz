@@ -1,0 +1,25 @@
+# A local path that contains glob characters but names an existing file is
+# read as that file, not as a pattern ('crawl [1].wacz' as a pattern would
+# match 'crawl 1.wacz').
+
+links
+----
+handmade.wacz	odd/crawl [1].wacz
+example.wacz	odd/crawl 1.wacz
+handmade.wacz	odd/what?.wacz
+
+query
+SELECT count(*) FROM wacz_logs('${TMP}/odd/crawl [1].wacz');
+----
+5
+
+query
+SELECT count(*) FROM wacz_logs('${TMP}/odd/what?.wacz');
+----
+5
+
+# Without an exact match it is still a pattern.
+query
+SELECT regexp_extract(wacz, '[^/]+$') FROM wacz_files('${TMP}/odd/crawl ?.wacz') GROUP BY ALL;
+----
+crawl 1.wacz

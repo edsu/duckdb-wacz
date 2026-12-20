@@ -28,12 +28,30 @@ unsafe fn take_error(mut e: ffi::duckdb_error_data, fallback: &str) -> String {
     }
 }
 
+/// An open DuckDB file handle, closed on drop.
 struct Handle(ffi::duckdb_file_handle);
 
-/// An open file in DuckDB's filesystem.
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::duckdb_file_handle_close(self.0);
+            ffi::duckdb_destroy_file_handle(&mut self.0);
+        }
+    }
+}
+
+/// A file in DuckDB's filesystem.
+///
+/// The handle is opened lazily and can be closed with [`DuckFile::close`]
+/// while the file stays usable: the next read reopens it. A query over many
+/// WACZs keeps only the one being scanned open. The filesystem wrapper is
+/// kept, so reopening doesn't need the bind info; it refers to the
+/// connection's filesystem, which outlives the query.
 pub struct DuckFile {
     fs: ffi::duckdb_file_system,
-    handle: Mutex<Handle>,
+    path: String,
+    cpath: CString,
+    handle: Mutex<Option<Handle>>,
     size: u64,
 }
 
@@ -57,32 +75,44 @@ impl DuckFile {
             if ctx.is_null() {
                 return Err(Error::Io("no client context".into()));
             }
-            let mut fs = ffi::duckdb_client_context_get_file_system(ctx);
+            let fs = ffi::duckdb_client_context_get_file_system(ctx);
             ffi::duckdb_destroy_client_context(&mut ctx);
             if fs.is_null() {
                 return Err(Error::Io("no filesystem".into()));
             }
+            // From here on, dropping `file` destroys `fs`.
+            let mut file = DuckFile { fs, path: path.to_string(), cpath, handle: Mutex::new(None), size: 0 };
+            let h = file.open_handle()?;
+            let size = ffi::duckdb_file_handle_size(h.0);
+            if size < 0 {
+                let msg = take_error(ffi::duckdb_file_handle_error_data(h.0), "could not get file size");
+                return Err(Error::Io(format!("{path}: {msg}")));
+            }
+            file.size = size as u64;
+            *file.handle.get_mut().unwrap_or_else(|p| p.into_inner()) = Some(h);
+            Ok(file)
+        }
+    }
 
+    fn open_handle(&self) -> Result<Handle> {
+        unsafe {
             let mut opts = ffi::duckdb_create_file_open_options();
             ffi::duckdb_file_open_options_set_flag(opts, ffi::duckdb_file_flag_DUCKDB_FILE_FLAG_READ, true);
             let mut h: ffi::duckdb_file_handle = ptr::null_mut();
-            let rc = ffi::duckdb_file_system_open(fs, cpath.as_ptr(), opts, &mut h);
+            let rc = ffi::duckdb_file_system_open(self.fs, self.cpath.as_ptr(), opts, &mut h);
             ffi::duckdb_destroy_file_open_options(&mut opts);
             if rc != ffi::DuckDBSuccess || h.is_null() {
-                let msg = take_error(ffi::duckdb_file_system_error_data(fs), "could not open file");
-                ffi::duckdb_destroy_file_system(&mut fs);
-                return Err(Error::Io(format!("{path}: {msg}")));
+                let msg = take_error(ffi::duckdb_file_system_error_data(self.fs), "could not open file");
+                return Err(Error::Io(format!("{}: {msg}", self.path)));
             }
-            let size = ffi::duckdb_file_handle_size(h);
-            if size < 0 {
-                let msg = take_error(ffi::duckdb_file_handle_error_data(h), "could not get file size");
-                ffi::duckdb_file_handle_close(h);
-                ffi::duckdb_destroy_file_handle(&mut h);
-                ffi::duckdb_destroy_file_system(&mut fs);
-                return Err(Error::Io(format!("{path}: {msg}")));
-            }
-            Ok(DuckFile { fs, handle: Mutex::new(Handle(h)), size: size as u64 })
+            Ok(Handle(h))
         }
+    }
+
+    /// Close the handle, if open. The next read reopens it.
+    pub fn close(&self) {
+        let mut h = self.handle.lock().unwrap_or_else(|p| p.into_inner());
+        *h = None;
     }
 }
 
@@ -99,7 +129,19 @@ impl RangeReader for DuckFile {
                 self.size
             )));
         }
-        let h = self.handle.lock().map_err(|_| Error::Io("file lock poisoned".into()))?;
+        let mut guard = self.handle.lock().map_err(|_| Error::Io("file lock poisoned".into()))?;
+        let h = match guard.as_ref() {
+            Some(h) => h,
+            None => {
+                let h = self.open_handle()?;
+                // Offsets come from the central directory read at bind.
+                let size = unsafe { ffi::duckdb_file_handle_size(h.0) };
+                if size != self.size as i64 {
+                    return Err(Error::Io(format!("{}: file changed during the query", self.path)));
+                }
+                guard.insert(h)
+            }
+        };
         unsafe {
             if ffi::duckdb_file_handle_seek(h.0, offset as i64) != ffi::DuckDBSuccess {
                 return Err(Error::Io(take_error(ffi::duckdb_file_handle_error_data(h.0), "seek failed")));
@@ -126,14 +168,9 @@ impl RangeReader for DuckFile {
 
 impl Drop for DuckFile {
     fn drop(&mut self) {
-        unsafe {
-            // Close even if a panic poisoned the lock; the handle is still ours.
-            let h = self.handle.get_mut().unwrap_or_else(|p| p.into_inner());
-            if !h.0.is_null() {
-                ffi::duckdb_file_handle_close(h.0);
-                ffi::duckdb_destroy_file_handle(&mut h.0);
-            }
-            ffi::duckdb_destroy_file_system(&mut self.fs);
-        }
+        // Close the handle before the filesystem wrapper it was opened from.
+        // Close even if a panic poisoned the lock; the handle is still ours.
+        *self.handle.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
+        unsafe { ffi::duckdb_destroy_file_system(&mut self.fs) };
     }
 }

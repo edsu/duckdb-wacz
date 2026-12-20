@@ -6,6 +6,8 @@
 //! with the `glob` crate, and remote patterns are refused with a pointer to
 //! lists. Remote globs (S3) come with the v2 adapter in Phase 3.
 
+use std::path::Path;
+
 fn is_remote(src: &str) -> bool {
     src.contains("://")
 }
@@ -27,7 +29,9 @@ fn expand_home(src: &str) -> String {
     }
 }
 
-/// Expand each source. Plain paths and URLs pass through unchanged.
+/// Expand each source. Plain paths and URLs pass through unchanged, and so
+/// does a local path with glob characters in it that names an existing file
+/// (`crawl [1].wacz`), since as a pattern it would match other files.
 pub fn expand(sources: Vec<String>) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for src in sources {
@@ -41,12 +45,19 @@ pub fn expand(sources: Vec<String>) -> Result<Vec<String>, String> {
             ));
         }
         let pattern = expand_home(&src);
+        if Path::new(&pattern).is_file() {
+            out.push(src);
+            continue;
+        }
         let paths = glob::glob(&pattern).map_err(|e| format!("{src}: bad glob pattern: {e}"))?;
-        let mut matched: Vec<String> = paths
-            .filter_map(Result::ok)
-            .filter(|p| p.is_file())
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let mut matched = Vec::new();
+        for p in paths {
+            // An unreadable directory would silently drop its files.
+            let p = p.map_err(|e| format!("{src}: {}: {}", e.path().display(), e.error()))?;
+            if p.is_file() {
+                matched.push(p.to_string_lossy().into_owned());
+            }
+        }
         if matched.is_empty() {
             return Err(format!("{src}: no files match"));
         }
@@ -82,5 +93,45 @@ mod tests {
         let names: Vec<_> = got.iter().map(|p| p.rsplit('/').next().unwrap()).collect();
         assert_eq!(names, ["example.wacz", "handmade.wacz", "noindex.wacz"]);
         assert!(expand(vec![format!("{dir}/*.nope")]).unwrap_err().contains("no files match"));
+    }
+
+    /// A fresh empty directory under the system temp dir.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("wacz-expand-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn literal_path_with_glob_chars() {
+        let d = scratch("literal");
+        std::fs::write(d.join("crawl [1].wacz"), b"").unwrap();
+        std::fs::write(d.join("crawl 1.wacz"), b"").unwrap();
+        let lit = format!("{}/crawl [1].wacz", d.display());
+        assert_eq!(expand(vec![lit.clone()]).unwrap(), [lit]);
+        let pat = format!("{}/crawl ?.wacz", d.display());
+        assert_eq!(expand(vec![pat]).unwrap(), [format!("{}/crawl 1.wacz", d.display())]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn unreadable_directory_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("unreadable");
+        let locked = d.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("a.wacz"), b"").unwrap();
+        std::fs::write(d.join("b.wacz"), b"").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root can read anything, so there is nothing to test.
+        let readable = std::fs::read_dir(&locked).is_ok();
+        let got = expand(vec![format!("{}/**/*.wacz", d.display())]);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        if !readable {
+            let err = got.unwrap_err();
+            assert!(err.contains("locked"), "{err}");
+        }
     }
 }
