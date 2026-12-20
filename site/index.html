@@ -19,6 +19,11 @@
     --box-wash: #e3e8ec;
     --stamp: #5b3a99;
     --mark: rgba(91, 58, 153, 0.2);
+    --heading: #2c5470;
+    --kw: #5b3a99;
+    --fn: #1d6a72;
+    --str: #8a4b12;
+    --num: #a13a2b;
     --sans: "Public Sans", system-ui, sans-serif;
     --mono: "Spline Sans Mono", ui-monospace, monospace;
   }
@@ -31,6 +36,11 @@
       --box-wash: #1f2e39;
       --stamp: #c0a6ec;
       --mark: rgba(192, 166, 236, 0.3);
+      --heading: #8fc0e0;
+      --kw: #c0a6ec;
+      --fn: #7fd0d6;
+      --str: #e6b47a;
+      --num: #f09a8a;
     }
   }
 
@@ -42,7 +52,7 @@
     color: var(--ink);
     font: 1.0625rem/1.6 var(--sans);
   }
-  main { max-width: 46rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
+  main { max-width: 60rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
 
   a { color: var(--stamp); text-underline-offset: 0.2em; }
   :focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; }
@@ -62,8 +72,8 @@
   .uses li { margin: 0 0 0.5rem; padding-left: 0.25rem; }
   .uses li::marker { color: var(--box); }
   .uses strong { font-weight: 600; }
-  h2 { font-size: 1.25rem; font-weight: 800; margin: 4rem 0 0.75rem; }
-  h3 { font-size: 1.0625rem; font-weight: 600; margin: 2.25rem 0 0.35rem; }
+  h2 { font-size: 1.375rem; font-weight: 800; margin: 4rem 0 0.75rem; color: var(--stamp); }
+  h3 { font-size: 1.0625rem; font-weight: 600; margin: 2.5rem 0 0.35rem; color: var(--heading); }
   p { max-width: 38em; margin: 0 0 1rem; }
 
   code, pre { font-family: var(--mono); font-size: 0.875rem; }
@@ -86,6 +96,27 @@
     border-radius: 4px;
     margin: 0 0 1rem;
   }
+  /* A query's output hangs off the bottom of its code block. */
+  .code:has(+ .out) { margin-bottom: 0; border-radius: 4px 4px 0 0; }
+  .out {
+    margin: 0 0 1rem;
+    border: 1.5px solid var(--box-wash);
+    border-top: 0;
+    border-radius: 0 0 4px 4px;
+    overflow-x: auto;
+  }
+  .out table { border-collapse: collapse; font: 0.8125rem/1.45 var(--mono); }
+  .out th, .out td { padding: 0.3rem 1rem; text-align: left; white-space: nowrap; }
+  .out th { font-weight: 500; color: var(--heading); border-bottom: 1px solid var(--box-wash); }
+  .out td.n, .out th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .out tr + tr td { border-top: 1px solid var(--box-wash); }
+  .out .more td, .out .none { color: var(--muted); font-family: var(--sans); font-size: 0.8125rem; }
+  .out .none { margin: 0; padding: 0.5rem 1rem; max-width: none; }
+  .k { color: var(--kw); font-weight: 500; }
+  .f { color: var(--fn); }
+  .s { color: var(--str); }
+  .d { color: var(--num); }
+  .c { color: var(--muted); font-style: italic; }
   .code pre { background: none; }
   .copy {
     margin: 0.6rem 0.6rem 0 0;
@@ -147,10 +178,6 @@
     .cdxj [data-f], .row tr { transition: none; }
   }
 
-  .result { border-collapse: collapse; font: 0.875rem var(--mono); margin: 0 0 1rem; }
-  .result th, .result td { padding: 0.25rem 1.25rem 0.25rem 0; text-align: right; }
-  .result th { font-weight: 500; border-bottom: 1.5px solid var(--box); }
-  .result td:first-child, .result th:first-child { text-align: left; }
 
   .recipes h3 + p { color: var(--muted); }
 
@@ -210,25 +237,18 @@ LOAD wacz;</code></pre></div>
   <div class="code"><pre tabindex="0"><code>SELECT status, count(*) AS n
 FROM wacz_captures('https://webrecorder.github.io/example-webarchive/items/www-talk/archive.wacz')
 GROUP BY status ORDER BY n DESC;</code></pre></div>
-  <table class="result">
-    <thead><tr><th>status</th><th>n</th></tr></thead>
-    <tbody>
-      <tr><td>200</td><td>7451</td></tr>
-      <tr><td>301</td><td>22</td></tr>
-      <tr><td>302</td><td>21</td></tr>
-      <tr><td>404</td><td>4</td></tr>
-    </tbody>
-  </table>
+  <div class="out"><table><thead><tr><th class="n">status</th><th class="n">n</th></tr></thead><tbody><tr><td class="n">200</td><td class="n">7451</td></tr><tr><td class="n">301</td><td class="n">22</td></tr><tr><td class="n">302</td><td class="n">21</td></tr><tr><td class="n">404</td><td class="n">4</td></tr></tbody></table></div>
 
   <section class="recipes">
     <h2>Questions to ask a crawl</h2>
-    <p>Replace <code>crawl.wacz</code> with a path or URL. None of these read WARC data.</p>
+    <p>Replace <code>crawl.wacz</code> with a path or URL. The output shown is from the same www-talk crawl. Except for the last one, these read only the index, never WARC data.</p>
 
     <h3>Which pages were never captured?</h3>
     <p>Pages the crawler was given, with no capture of the same URL.</p>
     <div class="code"><pre tabindex="0"><code>SELECT p.url
 FROM wacz_pages('crawl.wacz') p
 ANTI JOIN wacz_captures('crawl.wacz') c ON c.url = p.url;</code></pre></div>
+    <div class="out"><p class="none">No rows: every page in the www-talk crawl was captured.</p></div>
 
     <h3>What went wrong, and was the page captured anyway?</h3>
     <p>Warnings and errors from the crawl log, next to the status of any capture of that page.</p>
@@ -237,29 +257,37 @@ FROM wacz_logs('crawl.wacz') l
 LEFT JOIN wacz_captures('crawl.wacz') c ON c.url = l.page
 WHERE l.level IN ('warn', 'error')
 ORDER BY l.ts;</code></pre></div>
+    <div class="out"><p class="none">The www-talk crawl has no logs. Browsertrix crawls keep theirs under <code>logs/</code>.</p></div>
 
     <h3>What did each host return?</h3>
     <div class="code"><pre tabindex="0"><code>SELECT host, status, count(*) AS n
 FROM wacz_captures('crawl.wacz')
 WHERE record_type = 'response'
 GROUP BY ALL ORDER BY host, n DESC;</code></pre></div>
+    <div class="out"><table><thead><tr><th>host</th><th class="n">status</th><th class="n">n</th></tr></thead><tbody><tr><td>auth.w3.org</td><td class="n">200</td><td class="n">3</td></tr><tr><td>auth.w3.org</td><td class="n">404</td><td class="n">1</td></tr><tr><td>auth.w3.org</td><td class="n">302</td><td class="n">1</td></tr><tr><td>lists.w3.org</td><td class="n">200</td><td class="n">7398</td></tr><tr><td>lists.w3.org</td><td class="n">301</td><td class="n">22</td></tr><tr><td>lists.w3.org</td><td class="n">404</td><td class="n">3</td></tr><tr><td>lists.w3.org</td><td class="n">302</td><td class="n">2</td></tr><tr class="more"><td colspan="3">… 22 more rows</td></tr></tbody></table></div>
 
     <h3>How much of the crawl was revisits?</h3>
     <p>Revisits record that a resource hadn't changed since an earlier capture.</p>
-    <div class="code"><pre tabindex="0"><code>SELECT avg((record_type = 'revisit')::INT) FROM wacz_captures('crawl.wacz');</code></pre></div>
+    <div class="code"><pre tabindex="0"><code>SELECT avg((record_type = 'revisit')::INT) AS revisits FROM wacz_captures('crawl.wacz');</code></pre></div>
+    <div class="out"><table><thead><tr><th class="n">revisits</th></tr></thead><tbody><tr><td class="n">0.0</td></tr></tbody></table></div>
 
     <h3>When did the crawl start and end?</h3>
-    <div class="code"><pre tabindex="0"><code>SELECT min(ts), max(ts), max(ts) - min(ts) FROM wacz_captures('crawl.wacz');</code></pre></div>
+    <div class="code"><pre tabindex="0"><code>SELECT min(ts) AS started, max(ts) AS ended, max(ts) - min(ts) AS took
+FROM wacz_captures('crawl.wacz');</code></pre></div>
+    <div class="out"><table><thead><tr><th>started</th><th>ended</th><th>took</th></tr></thead><tbody><tr><td>2022-07-24 18:04:21</td><td>2022-07-24 21:36:20</td><td>03:31:59</td></tr></tbody></table></div>
 
     <h3>What's the latest capture of each URL?</h3>
-    <div class="code"><pre tabindex="0"><code>SELECT * FROM wacz_captures('crawl.wacz')
-QUALIFY row_number() OVER (PARTITION BY url ORDER BY ts DESC) = 1;</code></pre></div>
+    <div class="code"><pre tabindex="0"><code>SELECT url, ts, status FROM wacz_captures('crawl.wacz')
+QUALIFY row_number() OVER (PARTITION BY url ORDER BY ts DESC) = 1
+ORDER BY url;</code></pre></div>
+    <div class="out"><table><thead><tr><th>url</th><th>ts</th><th class="n">status</th></tr></thead><tbody><tr><td>http://lists.w3.org/Archives/Public/www-talk/</td><td>2022-07-24 21:33:40</td><td class="n">301</td></tr><tr><td>http://lists.w3.org/Archives/Public/www-talk/1991SepOct/0001.html</td><td>2022-07-24 21:35:24</td><td class="n">301</td></tr><tr><td>http://lists.w3.org/Archives/Public/www-talk/1992JanFeb/0002.html</td><td>2022-07-24 21:35:44</td><td class="n">301</td></tr><tr class="more"><td colspan="3">… 7,457 more rows</td></tr></tbody></table></div>
 
     <h3>How do the crawls in a collection compare?</h3>
     <p>A glob reads many WACZs at once; the <code>wacz</code> column says which one each row came from.</p>
     <div class="code"><pre tabindex="0"><code>SELECT wacz, count(*), min(ts), max(ts)
 FROM wacz_captures('crawls/*.wacz')
 GROUP BY ALL ORDER BY min(ts);</code></pre></div>
+    <div class="out"><p class="none">One row per WACZ in the folder.</p></div>
 
     <h3>How do I get a report into a spreadsheet?</h3>
     <p>Wrap any query in <code>COPY</code>. Write to <code>.parquet</code> instead for a dashboard or another database.</p>
@@ -273,6 +301,15 @@ GROUP BY ALL ORDER BY min(ts);</code></pre></div>
     <div class="code"><pre tabindex="0"><code>SELECT url FROM wacz_captures('a.wacz')
 INTERSECT
 SELECT url FROM wacz_captures('b.wacz');</code></pre></div>
+
+    <h3>Where do the redirects go?</h3>
+    <p>This reads the HTTP headers of each redirect, fetching only those records from the archive.</p>
+    <div class="code"><pre tabindex="0"><code>SELECT url, status,
+  wacz_header(wacz_http_headers(wacz, warc_file, warc_offset, warc_length), 'location') AS location
+FROM wacz_captures('crawl.wacz')
+WHERE status BETWEEN 300 AND 399
+ORDER BY url;</code></pre></div>
+    <div class="out"><table><thead><tr><th>url</th><th class="n">status</th><th>location</th></tr></thead><tbody><tr><td>http://lists.w3.org/Archives/Public/www-talk/</td><td class="n">301</td><td>https://lists.w3.org/Archives/Public/www-talk/</td></tr><tr><td>http://lists.w3.org/Archives/Public/www-talk/1991SepOct/0001.html</td><td class="n">301</td><td>https://lists.w3.org/Archives/Public/www-talk/1991SepOct/0001.html</td></tr><tr><td>http://lists.w3.org/Archives/Public/www-talk/1992JanFeb/0002.html</td><td class="n">301</td><td>https://lists.w3.org/Archives/Public/www-talk/1992JanFeb/0002.html</td></tr><tr class="more"><td colspan="3">… 40 more rows</td></tr></tbody></table></div>
   </section>
 
   <h2>Functions</h2>
@@ -300,6 +337,27 @@ SELECT url FROM wacz_captures('b.wacz');</code></pre></div>
   </footer>
 </main>
 <script>
+  // SQL highlighting. Without script, the code is plain text.
+  const KEYWORDS = new Set(("select from where group by order asc desc as and or not in is null " +
+    "join anti left on limit qualify over partition between intersect copy to install load all " +
+    "").split(" ").filter(Boolean));
+  const TOKEN = /(--[^\n]*)|('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)(\s*\()?|([^'A-Za-z_0-9-]+|-)/g;
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  for (const code of document.querySelectorAll(".code code")) {
+    if (!/\b(SELECT|INSTALL|COPY)\b/.test(code.textContent)) continue;
+    code.innerHTML = code.textContent.replace(TOKEN, (m, comment, str, num, word, paren, other) => {
+      if (comment) return `<span class="c">${esc(comment)}</span>`;
+      if (str) return `<span class="s">${esc(str)}</span>`;
+      if (num) return `<span class="d">${num}</span>`;
+      if (word) {
+        const cls = KEYWORDS.has(word.toLowerCase()) ? "k" : paren ? "f" : "";
+        const w = cls ? `<span class="${cls}">${word}</span>` : word;
+        return w + (paren || "");
+      }
+      return esc(other);
+    });
+  }
+
   // A copy button on each code block. Without script, the blocks still work.
   for (const box of document.querySelectorAll(".code")) {
     const button = document.createElement("button");
