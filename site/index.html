@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,400;0,600;0,800;1,400&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-  /* Archival-box blue-grey for structure, date-stamp violet for timestamps
-     and links, on cool paper. */
+  /* Archival-box blue-grey for structure, date-stamp violet for timestamps,
+     links and highlights, on cool paper. */
   :root {
     --paper: #fafbf9;
     --ink: #1c2932;
@@ -18,6 +18,7 @@
     --box: #5d7283;
     --box-wash: #e3e8ec;
     --stamp: #5b3a99;
+    --mark: rgba(91, 58, 153, 0.2);
     --sans: "Public Sans", system-ui, sans-serif;
     --mono: "Spline Sans Mono", ui-monospace, monospace;
   }
@@ -29,6 +30,7 @@
       --box: #8ea3b4;
       --box-wash: #1f2e39;
       --stamp: #c0a6ec;
+      --mark: rgba(192, 166, 236, 0.3);
     }
   }
 
@@ -43,7 +45,7 @@
   main { max-width: 46rem; margin: 0 auto; padding: 3rem 1rem 4rem; }
 
   a { color: var(--stamp); text-underline-offset: 0.2em; }
-  a:focus-visible, pre:focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; }
 
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
   .name { font: 500 1rem var(--mono); margin: 0; }
@@ -55,11 +57,16 @@
     margin: 2.5rem 0 1rem;
     max-width: 16ch;
   }
-  .lede { font-size: 1.1875rem; max-width: 36em; margin: 0 0 2.5rem; }
-  h2 { font-size: 1.25rem; font-weight: 800; margin: 3.5rem 0 0.75rem; }
-  p { max-width: 38em; }
+  .lede { font-size: 1.1875rem; margin: 0 0 1.25rem; }
+  .uses { margin: 0 0 2.75rem; padding-left: 1.25rem; max-width: 38em; }
+  .uses li { margin: 0 0 0.5rem; padding-left: 0.25rem; }
+  .uses li::marker { color: var(--box); }
+  .uses strong { font-weight: 600; }
+  h2 { font-size: 1.25rem; font-weight: 800; margin: 4rem 0 0.75rem; }
+  h3 { font-size: 1.0625rem; font-weight: 600; margin: 2.25rem 0 0.35rem; }
+  p { max-width: 38em; margin: 0 0 1rem; }
 
-  code, pre, .cdxj, .row { font-family: var(--mono); font-size: 0.875rem; }
+  code, pre { font-family: var(--mono); font-size: 0.875rem; }
   :not(pre) > code { background: var(--box-wash); padding: 0.1em 0.3em; border-radius: 3px; }
   pre {
     background: var(--box-wash);
@@ -67,21 +74,44 @@
     border-radius: 4px;
     overflow-x: auto;
     line-height: 1.5;
+    margin: 0;
+  }
+  /* The copy button gets its own column, so long lines scroll beside it
+     rather than under it. */
+  .code {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    background: var(--box-wash);
+    border-radius: 4px;
     margin: 0 0 1rem;
   }
+  .code pre { background: none; }
+  .copy {
+    margin: 0.6rem 0.6rem 0 0;
+    font: 500 0.8125rem var(--sans);
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--box);
+    border-radius: 3px;
+    padding: 0.2rem 0.6rem;
+    cursor: pointer;
+  }
+  .copy:hover { border-color: var(--stamp); color: var(--stamp); }
 
-  /* The figure: one real index line, then the row DuckDB makes of it. */
-  figure { margin: 0; border: 1.5px solid var(--box); border-radius: 6px; overflow: hidden; }
+  /* The figure: one real index line, then the row DuckDB makes of it.
+     Pointing at (or focusing) a column marks where its value comes from. */
+  .capture { margin: 0; border: 1.5px solid var(--box); border-radius: 6px; overflow: hidden; }
   .cdxj {
     max-width: none;
     margin: 0;
     padding: 1rem 1.125rem;
+    font: 0.875rem/1.6 var(--mono);
     color: var(--muted);
     overflow-wrap: anywhere;
-    line-height: 1.55;
   }
-  .cdxj .v { color: var(--ink); }
-  .cdxj .t, .row .t { color: var(--stamp); }
+  .cdxj [data-f] { color: var(--ink); border-radius: 2px; transition: background-color 120ms; }
+  .cdxj [data-f="ts"], .row [data-f="ts"] td { color: var(--stamp); }
   .turn {
     max-width: none;
     margin: 0;
@@ -90,21 +120,44 @@
     color: var(--paper);
     font: 500 0.875rem var(--mono);
   }
-  .row { width: 100%; border-collapse: collapse; }
+  .row { width: 100%; border-collapse: collapse; font: 0.875rem var(--mono); }
   .row th, .row td { text-align: left; padding: 0.35rem 1.125rem; vertical-align: top; }
   .row th { font-weight: 400; color: var(--muted); width: 1%; white-space: nowrap; }
   .row td { overflow-wrap: anywhere; }
+  .row tr { transition: background-color 120ms; }
   .row tr + tr > * { border-top: 1px solid var(--box-wash); }
+  .row tr:hover, .row tr:focus { background: var(--mark); outline: none; }
+  .row tr:hover th, .row tr:focus th { color: var(--stamp); }
+  .row tr:focus-visible th { box-shadow: inset 3px 0 0 var(--stamp); }
+  .row .from { color: var(--muted); font-family: var(--sans); font-size: 0.8125rem; }
+  .capture:has([data-r="surt"]:is(:hover, :focus)) .cdxj [data-f="surt"],
+  .capture:has([data-r="ts"]:is(:hover, :focus)) .cdxj [data-f="ts"],
+  .capture:has([data-r="url"]:is(:hover, :focus)) .cdxj [data-f="url"],
+  .capture:has([data-r="mime"]:is(:hover, :focus)) .cdxj [data-f="mime"],
+  .capture:has([data-r="status"]:is(:hover, :focus)) .cdxj [data-f="status"],
+  .capture:has([data-r="digest"]:is(:hover, :focus)) .cdxj [data-f="digest"],
+  .capture:has([data-r="length"]:is(:hover, :focus)) .cdxj [data-f="length"],
+  .capture:has([data-r="offset"]:is(:hover, :focus)) .cdxj [data-f="offset"],
+  .capture:has([data-r="filename"]:is(:hover, :focus)) .cdxj [data-f="filename"] {
+    background: var(--mark);
+    box-shadow: 0 0 0 3px var(--mark);
+  }
   figcaption { font-size: 0.875rem; color: var(--muted); padding: 0.6rem 1.125rem 0.8rem; border-top: 1px solid var(--box-wash); }
+  @media (prefers-reduced-motion: reduce) {
+    .cdxj [data-f], .row tr { transition: none; }
+  }
 
   .result { border-collapse: collapse; font: 0.875rem var(--mono); margin: 0 0 1rem; }
   .result th, .result td { padding: 0.25rem 1.25rem 0.25rem 0; text-align: right; }
   .result th { font-weight: 500; border-bottom: 1.5px solid var(--box); }
   .result td:first-child, .result th:first-child { text-align: left; }
 
+  .recipes h3 + p { color: var(--muted); }
+
   dl { margin: 0; }
   dt { font: 500 0.9375rem var(--mono); margin-top: 1.1rem; }
   dd { margin: 0.15rem 0 0; color: var(--muted); max-width: 36em; }
+  dl + p { margin-top: 1.5rem; }
 
   .note { color: var(--muted); font-size: 0.9375rem; }
   footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--box-wash); color: var(--muted); font-size: 0.9375rem; }
@@ -119,34 +172,44 @@
 
   <h1>Query web archives with SQL</h1>
   <p class="lede">A DuckDB extension that reads <a href="https://specs.webrecorder.net/wacz/1.1.1/">WACZ</a> files, on disk or on the web. It works from the index a WACZ already carries, so it can answer questions about a crawl without downloading the whole archive.</p>
+  <p>It's for people who build and look after web archives:</p>
+  <ul class="uses">
+    <li><strong>Quality assurance.</strong> Check a crawl before you accept it: pages that were never captured, error responses, and what the crawler logged as going wrong.</li>
+    <li><strong>Program reporting.</strong> Count captures, hosts, and content types across every crawl in a collection, and export the results to CSV or Parquet for a spreadsheet or dashboard.</li>
+    <li><strong>Comparing crawls.</strong> See what two crawls of the same site have in common, and what one captured that the other missed.</li>
+    <li><strong>Looking inside a WACZ.</strong> List the files it holds, with sizes and hashes, without unpacking it.</li>
+  </ul>
 
-  <figure>
-    <p class="cdxj" aria-label="A line from the archive's CDXJ index"><span class="v">org,w3,lists)/archives/public/www-talk</span> <span class="t">20220724180421</span> {"url": "<span class="v">https://lists.w3.org/Archives/Public/www-talk/</span>", "mime": "<span class="v">text/html</span>", "status": "<span class="v">200</span>", "digest": "<span class="v">sha1:HJKPTWY3TVQUMKZWHFLNCPU5T3UPUDIH</span>", "length": "<span class="v">6388</span>", "offset": "<span class="v">0</span>", "filename": "<span class="v">rec-20220724180421540208-115df59e9abc.warc.gz</span>"}</p>
+  <figure class="capture">
+    <p class="cdxj" aria-label="A line from the archive's CDXJ index"><span data-f="surt">org,w3,lists)/archives/public/www-talk</span> <span data-f="ts">20220724180421</span> {"url": "<span data-f="url">https://lists.w3.org/Archives/Public/www-talk/</span>", "mime": "<span data-f="mime">text/html</span>", "status": "<span data-f="status">200</span>", "digest": "<span data-f="digest">sha1:HJKPTWY3TVQUMKZWHFLNCPU5T3UPUDIH</span>", "length": "<span data-f="length">6388</span>", "offset": "<span data-f="offset">0</span>", "filename": "<span data-f="filename">rec-20220724180421540208-115df59e9abc.warc.gz</span>"}</p>
     <p class="turn">wacz_captures() turns it into a row</p>
     <table class="row">
-      <tr><th>surt</th><td>org,w3,lists)/archives/public/www-talk</td></tr>
-      <tr><th>ts</th><td class="t">2022-07-24 18:04:21</td></tr>
-      <tr><th>url</th><td>https://lists.w3.org/Archives/Public/www-talk/</td></tr>
-      <tr><th>host</th><td>lists.w3.org</td></tr>
-      <tr><th>status</th><td>200</td></tr>
-      <tr><th>mime</th><td>text/html</td></tr>
-      <tr><th>warc_file</th><td>rec-20220724180421540208-115df59e9abc.warc.gz</td></tr>
+      <tr tabindex="0" data-r="surt"><th>surt</th><td>org,w3,lists)/archives/public/www-talk</td></tr>
+      <tr tabindex="0" data-r="ts" data-f="ts"><th>ts</th><td>2022-07-24 18:04:21</td></tr>
+      <tr tabindex="0" data-r="url"><th>url</th><td>https://lists.w3.org/Archives/Public/www-talk/</td></tr>
+      <tr tabindex="0" data-r="url"><th>host</th><td>lists.w3.org <span class="from">from the URL</span></td></tr>
+      <tr tabindex="0" data-r="status"><th>status</th><td>200</td></tr>
+      <tr tabindex="0" data-r="mime"><th>mime</th><td>text/html</td></tr>
+      <tr tabindex="0" data-r="digest"><th>digest</th><td>sha1:HJKPTWY3TVQUMKZWHFLNCPU5T3UPUDIH</td></tr>
+      <tr tabindex="0" data-r="length"><th>warc_length</th><td>6388</td></tr>
+      <tr tabindex="0" data-r="offset"><th>warc_offset</th><td>0</td></tr>
+      <tr tabindex="0" data-r="filename"><th>warc_file</th><td>rec-20220724180421540208-115df59e9abc.warc.gz</td></tr>
     </table>
-    <figcaption>From Webrecorder's public crawl of the www-talk mailing list archive.</figcaption>
+    <figcaption>From Webrecorder's public crawl of the www-talk mailing list archive. Point at a column to see where its value comes from.</figcaption>
   </figure>
 
   <h2>Install</h2>
   <p>Start DuckDB 1.5.6 or later with <code>-unsigned</code>, then install from this site:</p>
-  <pre tabindex="0"><code>duckdb -unsigned</code></pre>
-  <pre tabindex="0"><code>INSTALL wacz FROM 'https://edsu.github.io/duckdb-wacz';
-LOAD wacz;</code></pre>
+  <div class="code"><pre tabindex="0"><code>duckdb -unsigned</code></pre></div>
+  <div class="code"><pre tabindex="0"><code>INSTALL wacz FROM 'https://edsu.github.io/duckdb-wacz';
+LOAD wacz;</code></pre></div>
   <p class="note">The extension isn't signed by DuckDB, which is why it needs <code>-unsigned</code>. In Python, connect with <code>duckdb.connect(config={"allow_unsigned_extensions": "true"})</code>. Builds are available for macOS (Apple silicon and Intel), Linux (x86-64 and arm64), and Windows (x86-64).</p>
 
   <h2>Try it on a public archive</h2>
   <p>This reads the index of a 55&nbsp;MB WACZ over HTTP range requests, without fetching the archive itself:</p>
-  <pre tabindex="0"><code>SELECT status, count(*) AS n
+  <div class="code"><pre tabindex="0"><code>SELECT status, count(*) AS n
 FROM wacz_captures('https://webrecorder.github.io/example-webarchive/items/www-talk/archive.wacz')
-GROUP BY status ORDER BY n DESC;</code></pre>
+GROUP BY status ORDER BY n DESC;</code></pre></div>
   <table class="result">
     <thead><tr><th>status</th><th>n</th></tr></thead>
     <tbody>
@@ -156,6 +219,61 @@ GROUP BY status ORDER BY n DESC;</code></pre>
       <tr><td>404</td><td>4</td></tr>
     </tbody>
   </table>
+
+  <section class="recipes">
+    <h2>Questions to ask a crawl</h2>
+    <p>Replace <code>crawl.wacz</code> with a path or URL. None of these read WARC data.</p>
+
+    <h3>Which pages were never captured?</h3>
+    <p>Pages the crawler was given, with no capture of the same URL.</p>
+    <div class="code"><pre tabindex="0"><code>SELECT p.url
+FROM wacz_pages('crawl.wacz') p
+ANTI JOIN wacz_captures('crawl.wacz') c ON c.url = p.url;</code></pre></div>
+
+    <h3>What went wrong, and was the page captured anyway?</h3>
+    <p>Warnings and errors from the crawl log, next to the status of any capture of that page.</p>
+    <div class="code"><pre tabindex="0"><code>SELECT l.ts, l.level, l.message, l.page, c.status
+FROM wacz_logs('crawl.wacz') l
+LEFT JOIN wacz_captures('crawl.wacz') c ON c.url = l.page
+WHERE l.level IN ('warn', 'error')
+ORDER BY l.ts;</code></pre></div>
+
+    <h3>What did each host return?</h3>
+    <div class="code"><pre tabindex="0"><code>SELECT host, status, count(*) AS n
+FROM wacz_captures('crawl.wacz')
+WHERE record_type = 'response'
+GROUP BY ALL ORDER BY host, n DESC;</code></pre></div>
+
+    <h3>How much of the crawl was revisits?</h3>
+    <p>Revisits record that a resource hadn't changed since an earlier capture.</p>
+    <div class="code"><pre tabindex="0"><code>SELECT avg((record_type = 'revisit')::INT) FROM wacz_captures('crawl.wacz');</code></pre></div>
+
+    <h3>When did the crawl start and end?</h3>
+    <div class="code"><pre tabindex="0"><code>SELECT min(ts), max(ts), max(ts) - min(ts) FROM wacz_captures('crawl.wacz');</code></pre></div>
+
+    <h3>What's the latest capture of each URL?</h3>
+    <div class="code"><pre tabindex="0"><code>SELECT * FROM wacz_captures('crawl.wacz')
+QUALIFY row_number() OVER (PARTITION BY url ORDER BY ts DESC) = 1;</code></pre></div>
+
+    <h3>How do the crawls in a collection compare?</h3>
+    <p>A glob reads many WACZs at once; the <code>wacz</code> column says which one each row came from.</p>
+    <div class="code"><pre tabindex="0"><code>SELECT wacz, count(*), min(ts), max(ts)
+FROM wacz_captures('crawls/*.wacz')
+GROUP BY ALL ORDER BY min(ts);</code></pre></div>
+
+    <h3>How do I get a report into a spreadsheet?</h3>
+    <p>Wrap any query in <code>COPY</code>. Write to <code>.parquet</code> instead for a dashboard or another database.</p>
+    <div class="code"><pre tabindex="0"><code>COPY (
+  SELECT wacz, host, status, count(*) AS n
+  FROM wacz_captures('crawls/*.wacz')
+  GROUP BY ALL ORDER BY n DESC
+) TO 'report.csv';</code></pre></div>
+
+    <h3>Which URLs were captured in both of two crawls?</h3>
+    <div class="code"><pre tabindex="0"><code>SELECT url FROM wacz_captures('a.wacz')
+INTERSECT
+SELECT url FROM wacz_captures('b.wacz');</code></pre></div>
+  </section>
 
   <h2>Functions</h2>
   <p>Each takes a path or URL, a list of them, or a local glob like <code>'crawls/*.wacz'</code>.</p>
@@ -169,11 +287,30 @@ GROUP BY status ORDER BY n DESC;</code></pre>
     <dt>wacz_files(src)</dt>
     <dd>The files inside the WACZ, with sizes and hashes from its manifest.</dd>
   </dl>
-  <p>The <a href="https://github.com/edsu/duckdb-wacz#readme">README</a> lists every column and has queries for checking a crawl, such as finding pages that were never captured.</p>
+  <p>The <a href="https://github.com/edsu/duckdb-wacz#readme">README</a> lists every column.</p>
 
   <footer>
     MIT <a href="https://github.com/edsu/duckdb-wacz/blob/main/LICENSE">licensed</a>. The extension is early work; see the <a href="https://github.com/edsu/duckdb-wacz/blob/main/duckdb-wacz-plan.md">plan</a> for what's coming.
   </footer>
 </main>
+<script>
+  // A copy button on each code block. Without script, the blocks still work.
+  for (const box of document.querySelectorAll(".code")) {
+    const button = document.createElement("button");
+    button.className = "copy";
+    button.type = "button";
+    button.textContent = "Copy";
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(box.querySelector("code").textContent);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Select and copy";
+      }
+      setTimeout(() => { button.textContent = "Copy"; }, 1500);
+    });
+    box.append(button);
+  }
+</script>
 </body>
 </html>

@@ -150,6 +150,16 @@ FROM wacz_captures('crawls/*.wacz')
 GROUP BY ALL ORDER BY min(ts);
 ```
 
+A report as CSV (or `.parquet`) for a spreadsheet or dashboard:
+
+```sql
+COPY (
+  SELECT wacz, host, status, count(*) AS n
+  FROM wacz_captures('crawls/*.wacz')
+  GROUP BY ALL ORDER BY n DESC
+) TO 'report.csv';
+```
+
 URLs captured in both of two crawls:
 
 ```sql
