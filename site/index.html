@@ -231,6 +231,8 @@
   <div class="code"><pre tabindex="0"><code>INSTALL wacz FROM 'https://edsu.github.io/duckdb-wacz';
 LOAD wacz;</code></pre></div>
   <p class="note">The extension isn't signed by DuckDB, which is why it needs <code>-unsigned</code>. In Python, connect with <code>duckdb.connect(config={"allow_unsigned_extensions": "true"})</code>. Builds are available for macOS (Apple silicon and Intel), Linux (x86-64 and arm64), and Windows (x86-64).</p>
+  <p>DuckDB keeps the version it installed. To move to a newer release, update it, then restart DuckDB:</p>
+  <div class="code"><pre tabindex="0"><code>UPDATE EXTENSIONS (wacz);</code></pre></div>
 
   <h2>Try it on a public archive</h2>
   <p>This reads the index of a 55&nbsp;MB WACZ over HTTP range requests, without fetching the archive itself:</p>
@@ -342,11 +344,11 @@ ORDER BY url;</code></pre></div>
   // SQL highlighting. Without script, the code is plain text.
   const KEYWORDS = new Set(("select from where group by order asc desc as and or not in is null " +
     "join anti left on limit qualify over partition between intersect copy to install load all " +
-    "").split(" ").filter(Boolean));
+    "update extensions").split(" ").filter(Boolean));
   const TOKEN = /(--[^\n]*)|('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z_0-9]*)(\s*\()?|([^'A-Za-z_0-9-]+|-)/g;
   const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   for (const code of document.querySelectorAll(".code code")) {
-    if (!/\b(SELECT|INSTALL|COPY)\b/.test(code.textContent)) continue;
+    if (!/\b(SELECT|INSTALL|COPY|UPDATE)\b/.test(code.textContent)) continue;
     code.innerHTML = code.textContent.replace(TOKEN, (m, comment, str, num, word, paren, other) => {
       if (comment) return `<span class="c">${esc(comment)}</span>`;
       if (str) return `<span class="s">${esc(str)}</span>`;

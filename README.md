@@ -17,6 +17,12 @@ LOAD wacz;
 
 In Python, connect with `duckdb.connect(config={"allow_unsigned_extensions": "true"})`.
 
+DuckDB keeps the version it installed. To move to a newer release, run this, then restart DuckDB or open a new connection:
+
+```sql
+UPDATE EXTENSIONS (wacz);
+```
+
 The same builds are attached to each [GitHub release](https://github.com/edsu/duckdb-wacz/releases) as `wacz-<platform>.duckdb_extension`. To load one directly, rename it to `wacz.duckdb_extension` first: DuckDB takes the extension's name from the file name.
 
 ## Build from source
